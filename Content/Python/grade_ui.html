@@ -630,8 +630,9 @@ function editShape(i) {
   S.layer = s.layer; S.shape = i; S.tool = "none"; syncPanel(); refresh();
 }
 function cancelDraw() {
-  if (S.drawing && cur()) { cur().shapes = cur().shapes.filter(s => s.closed); S.shape = -1; }
+  if (S.drawing && cur()) { S.shape = -1; }
   S.drawing = false; S.drag = null; if (S.tool === "draw") S.tool = "none";
+  sweepOpenShapes();                 // the shape being drawn: closed if it has 3 points, else removed
 }
 function closeShape() {
   const su = cur(), s = su.shapes[S.shape]; if (!s) return;
@@ -812,7 +813,22 @@ function showBusy(on, st) {
   $("busysub").textContent = st && st.busy && st.status ? st.status + (pr[1] ? "  (" + Math.min(pr[0] + 1, pr[1]) + " of " + pr[1] + ")" : "") : "Setting up in Unreal";
   $("busybar").firstChild.style.width = (pr[1] ? Math.max(6, pr[0] / pr[1] * 100) : 6) + "%";
 }
+// An unfinished shape that is no longer being drawn (drawing interrupted by undo, a camera / layer / tool switch...)
+// was left as a line nobody could select or delete. Finish it: 3 points or more close into a normal shape (it shows
+// in the shape list), fewer are removed.
+function sweepOpenShapes() {
+  for (const su of S.setups) {
+    const live = S.drawing && su === cur() ? su.shapes[S.shape] : null;
+    if (!su.shapes.some(s => !s.closed && s !== live)) continue;
+    let closed = false;
+    su.shapes = su.shapes.filter(s => { if (s.closed || s === live) return true;
+      if (s.pts.length >= 3) { s.closed = true; closed = true; return true; } return false; });
+    if (live) S.shape = su.shapes.indexOf(live); else if (su === cur() && S.shape >= su.shapes.length) S.shape = -1;
+    if (closed) setTimeout(() => commitShapes(su), 0);
+  }
+}
 function refresh() {
+  sweepOpenShapes();
   $("grid").classList.toggle("solo", S.solo);                  // full view: the selected camera fills the sheet
   S.cams.forEach((cam, i) => { cam.el.style.display = S.solo && i !== S.sel ? "none" : "";
     cam.el.querySelector(".full").textContent = S.solo ? "All cameras" : "Full view"; });
