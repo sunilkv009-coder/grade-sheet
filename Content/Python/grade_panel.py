@@ -1361,5 +1361,15 @@ try:
     if left:                                   # reopened in the middle of a capture: carry on with the rest
         SESSION.bridge.start_capture(left)
     info("started: %d cameras in the level, %d grade setups" % (len(SESSION.bridge.cams), len(SESSION.bridge.cfg["setups"])))
+    try:                                                  # Vulkan crash fix (see grade_vulkan.py)
+        import grade_vulkan
+        _w, _active = grade_vulkan.ensure()
+        if not _active:
+            warn("Vulkan crash fix written to your editor settings: restart Unreal once for it to take effect")
+            SESSION.bridge.write_state("Restart Unreal once to apply the Vulkan crash fix (raised the descriptor limit)")
+        else:
+            glog.info("Vulkan descriptor limit: ok (%s)" % ", ".join("%s=%d" % (n, grade_vulkan.current(n)) for n in grade_vulkan.LIMITS))
+    except Exception:
+        glog.error("could not check the Vulkan descriptor limit")
 except Exception:
     fail("could not start")

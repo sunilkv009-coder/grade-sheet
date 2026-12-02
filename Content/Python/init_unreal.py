@@ -63,3 +63,10 @@ def register():
 
 
 register()
+try:                                                     # Vulkan crash fix: raise the descriptor limit for next start
+    if HERE and HERE not in sys.path:
+        sys.path.append(HERE)
+    import grade_vulkan
+    grade_vulkan.ensure()
+except Exception as e:
+    unreal.log_warning("Grade Sheet: Vulkan limit check failed: %s" % e)

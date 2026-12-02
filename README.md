@@ -113,6 +113,12 @@ The list of setups is stored in `<YourProject>/Config/GradeSheetSetups.json`. Ca
   Grow / shrink moves the edge of the layer's stencil parts out (plus) or in (minus); Soften edge blurs it. Both are
   in pixels at 1080 lines, so a value looks the same at any capture size. They work on the stencil parts only;
   drawn shapes keep their own feather.
+- **Ctrl+click an object** in the picture to select it for the mask (object selection by its stencil ID): it is
+  added to the current layer's parts, or removed if it is already there. On Whole frame it starts the next free
+  layer. A shape drawn afterwards on that layer only grades the object inside the shape.
+- **Vulkan crash fix**: the plugin raises `r.Vulkan.Bindless.MaxResourceUniformTexelBufferCount` to 262144 in your own
+  `Saved/Config/WindowsEditor/Engine.ini` ([SystemSettings]), which stops the "grow the resource array size for
+  VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER" crash. It is read when Unreal starts, so restart Unreal once.
 - **Drawing inside parts**: on a layer that has stencil parts and no shape yet, Draw a new shape draws into that
   layer, so only the parts inside the shape are graded (a roto inside a matte).
 - **Create PPVs for colours** (Setups > Create PPVs for colours): tick the levels, then the colours from Variant
