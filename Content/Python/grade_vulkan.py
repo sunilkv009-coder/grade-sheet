@@ -13,9 +13,21 @@ import unreal
 LIMITS = {"r.Vulkan.Bindless.MaxResourceUniformTexelBufferCount": 256 * 1024}
 
 
-def _ini():
-    base = unreal.Paths.convert_relative_path_to_full(unreal.Paths.generated_config_dir())
-    return os.path.join(base, "WindowsEditor", "Engine.ini")
+def _inis():
+    """Where the limit is written. The project's Saved/Config/WindowsEditor/Engine.ini is rewritten by Unreal when it
+    closes (it saves its own settings over it), which can drop a line added while it was running. The per-user
+    UserEngine.ini (%LOCALAPPDATA%/Unreal Engine/Engine/Config) is read at every start and never rewritten by Unreal,
+    so it is the reliable one. Neither is part of the project."""
+    out = []
+    la = os.environ.get("LOCALAPPDATA")
+    if la:
+        out.append(os.path.join(la, "Unreal Engine", "Engine", "Config", "UserEngine.ini"))
+    try:
+        base = unreal.Paths.convert_relative_path_to_full(unreal.Paths.generated_config_dir())
+        out.append(os.path.join(base, "WindowsEditor", "Engine.ini"))
+    except Exception:
+        pass
+    return out
 
 
 def current(name):
@@ -29,11 +41,17 @@ def ensure():
     """Write any missing or too-small limit into the user's Engine.ini. Returns (written, active):
     written = names written now (restart needed), active = True when the running Unreal already has them."""
     active = all(current(n) >= v for n, v in LIMITS.items())
-    path = _ini()
+    written = []
+    for path in _inis():
+        written += _write(path)
+    return sorted(set(written)), active
+
+
+def _write(path):
     try:
         text = open(path, encoding="utf-8-sig").read() if os.path.exists(path) else ""
     except Exception:
-        return [], active
+        return []
     lines = text.splitlines()
     written = []
     for name, value in LIMITS.items():
@@ -64,7 +82,7 @@ def ensure():
                 f.write("\n".join(lines) + "\n")
         except Exception as e:
             unreal.log_warning("Grade Sheet: could not write the Vulkan limit to %s: %s" % (path, e))
-            return [], active
+            return []
         unreal.log_warning("Grade Sheet: raised %s in %s; restart Unreal once for it to take effect"
                            % (", ".join(written), path))
-    return written, active
+    return written
