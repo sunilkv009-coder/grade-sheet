@@ -72,6 +72,7 @@
   .cv svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
   .cv svg path { fill:none; stroke:var(--shape); stroke-width:1.5; vector-effect:non-scaling-stroke; opacity:.75; }
   .cv svg path.sel { stroke:#fff; opacity:1; stroke-dasharray:5 3; }
+  .cv svg path.hov { opacity:.4; stroke-dasharray:2 3; }
   .cv svg line { stroke:#fff; stroke-width:1; vector-effect:non-scaling-stroke; opacity:.7; }
   .cv svg circle { fill:#fff; stroke:#000; stroke-width:1; vector-effect:non-scaling-stroke; }
   .cv svg circle.h { fill:var(--shape); }
@@ -126,7 +127,8 @@
   #parts .chip.on { background:rgba(255,80,200,.18); border-color:#ff50c8; color:#ffb3ea; }
   .shape { display:flex; align-items:center; gap:8px; padding:5px 8px; border:1px solid var(--line); border-radius:8px; margin-top:6px; cursor:pointer; }
   .shape.sel { border-color:var(--shape); background:rgba(79,214,255,.08); }
-  .shape .nm { width:58px; } .shape input { flex:1; --c:var(--shape); } .shape .num { width:38px; text-align:right; }
+  .shape .nm { width:72px; white-space:nowrap; } .shape .ly { font-size:10px; padding:0 4px; border-radius:4px; background:var(--panel2); color:var(--mute); }
+  .shape.other { opacity:.6; } .shape.other:hover { opacity:1; } .shape input { flex:1; --c:var(--shape); } .shape .num { width:38px; text-align:right; }
   .shape button { padding:0 7px; height:22px; }
   .hint { color:var(--mute); font-size:11px; margin-top:8px; }
   #sliders { padding:8px 16px 16px; }
@@ -583,11 +585,12 @@ function renderOverlay(cam) {
   const su = suOf(cam); let h = "";
   if (su && cam === curCam() && S.layer > 0) {
     const r = 4.5 * scaleOf(cam);
-    su.shapes.forEach((s, i) => { if (s.layer !== S.layer) return;
+    su.shapes.forEach((s, i) => {
+      if (s.layer !== S.layer) { if (i === S.hover && s.closed) h += '<path class="hov" d="' + pathD(s) + '"/>'; return; }
       const sel = i === S.shape;
       // only the selected shape shows its outline (click inside a shape to select it again); all of them while
       // drawing or with Show mask on
-      if (!sel && !S.show && S.tool !== "draw") return;
+      if (!sel && !S.show && S.tool !== "draw") { if (i === S.hover && s.closed) h += '<path class="hov" d="' + pathD(s) + '"/>'; return; }
       h += '<path class="' + (sel ? "sel" : "") + '" d="' + pathD(s) + '"/>';
       if (!sel) return;
       for (const p of s.pts) {
@@ -611,10 +614,19 @@ function hitShape(cam, x, y) {
   for (let i = 0; i < s.pts.length; i++) if (near(s.pts[i].x, s.pts[i].y)) return { kind:"anchor", i };
   return null;
 }
-function shapeUnder(su, x, y) {
-  for (let i = su.shapes.length - 1; i >= 0; i--) { const s = su.shapes[i];
-    if (s.layer === S.layer && s.closed && su.mctx.isPointInPath(new Path2D(pathD(s)), x, y)) return i; }
+// the shape under a point: one on the current layer first, else one on another layer (anyLayer)
+function shapeUnder(su, x, y, anyLayer) {
+  for (const own of anyLayer ? [true, false] : [true])
+    for (let i = su.shapes.length - 1; i >= 0; i--) { const s = su.shapes[i];
+      if ((s.layer === S.layer) === own && s.closed && su.mctx.isPointInPath(new Path2D(pathD(s)), x, y)) return i; }
   return -1;
+}
+// carry on editing shape i: switch to its layer and select it (its points and handles show)
+function editShape(i) {
+  const s = cur() && cur().shapes[i]; if (!s) return;
+  cancelDraw();
+  if (s.layer !== S.layer) toast("Shape on " + LAYERS[s.layer]);
+  S.layer = s.layer; S.shape = i; S.tool = "none"; syncPanel(); refresh();
 }
 function cancelDraw() {
   if (S.drawing && cur()) { cur().shapes = cur().shapes.filter(s => s.closed); S.shape = -1; }
@@ -716,8 +728,12 @@ function buildTiles() {
         S.drag = { kind:"out", i:s.pts.length - 1, last:[x, y] };
       } else {
         const hit = hitShape(cam, x, y);
-        if (hit) S.drag = { ...hit, last:[x, y] };
-        else { const u = shapeUnder(su, x, y);
+        if (hit && hit.kind === "anchor" && (e.ctrlKey || e.metaKey)) {        // Ctrl+drag a point: new curve handles
+          const p = su.shapes[S.shape].pts[hit.i]; p.ix = p.iy = p.ox = p.oy = 0;
+          S.drag = { kind:"out", i:hit.i, last:[x, y] }; }
+        else if (hit) S.drag = { ...hit, last:[x, y] };
+        else { const u = shapeUnder(su, x, y, S.tool !== "pick");
+          if (u >= 0 && su.shapes[u].layer !== S.layer) { editShape(u); return; }
           if (u >= 0) { S.shape = u; S.drag = { kind:"move", last:[x, y] }; syncPanel(); }
           else if (S.tool === "pick") { if (!su.idpx) return toast("Recapture first to enable picking");
             if (su.idState === "bad") return toast("The part-ID picture is not usable. Press Recapture all");
@@ -731,6 +747,9 @@ function buildTiles() {
       renderOverlay(cam);
     });
     cv.addEventListener("pointermove", e => {
+      if (!S.drag && cam === curCam() && S.layer && S.tool !== "draw") {            // hover: show which shape is here
+        const su0 = suOf(cam); if (su0 && su0.px) { const h = shapeUnder(su0, ...pos(e), true);
+          if (h !== S.hover) { S.hover = h; renderOverlay(cam); } } }
       const d = S.drag, su = suOf(cam), s = su && su.shapes[S.shape]; if (!d || !s || cam !== curCam()) return;
       const [x, y] = pos(e), dx = x - d.last[0], dy = y - d.last[1]; d.last = [x, y]; d.moved = true;
       if (d.kind === "move") for (const p of s.pts) { p.x += dx; p.y += dy; }
@@ -743,6 +762,7 @@ function buildTiles() {
     const end = () => { const d = S.drag, su = suOf(cam); S.drag = null;
       if (d && d.moved && su && su.shapes[S.shape] && su.shapes[S.shape].closed) commitShapes(su); };
     cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+    cv.addEventListener("pointerleave", () => { if (S.hover >= 0) { S.hover = -1; renderOverlay(cam); } });
     cv.addEventListener("dblclick", e => {
       if (i !== S.sel || !S.layer) return;
       if (S.drawing) return closeShape();
@@ -948,10 +968,13 @@ function syncPanel() {
   w.textContent = st === "missing" ? "No part-ID picture for this camera, so parts can't be picked or shown. Press Recapture all."
     : st === "bad" ? "The part-ID picture for this camera did not come out right (" + su.idNote + "), so part masks can't be shown here. Press Recapture all and keep Grade Sheet open until it finishes."
     : "";
+  // every shape of this camera, on every layer: click one to carry on editing it (switches to its layer)
   const list = $("shapes"); list.innerHTML = ""; let n = 0;
-  su.shapes.forEach((s, i) => { if (s.layer !== S.layer || !s.closed) return; n++;
-    const row = document.createElement("div"); row.className = "shape" + (i === S.shape ? " sel" : "");
-    row.innerHTML = '<span class="nm">Shape ' + (su.shapes.filter(x => x.closed).indexOf(s) + 1) + '</span><input type="range" min="0" max="150" step="1" title="Feather">' +
+  su.shapes.forEach((s, i) => { if (!s.closed) return; if (s.layer === S.layer) n++;
+    const row = document.createElement("div");
+    row.className = "shape" + (i === S.shape ? " sel" : "") + (s.layer !== S.layer ? " other" : "");
+    row.title = s.layer !== S.layer ? "On " + LAYERS[s.layer] + ": click to edit it there" : "Click to edit its points";
+    row.innerHTML = '<span class="nm">Shape ' + (su.shapes.filter(x => x.closed).indexOf(s) + 1) + ' <b class="ly">' + "WABC"[s.layer] + '</b></span><input type="range" min="0" max="150" step="1" title="Feather">' +
       '<span class="num"></span><button title="Delete shape">&times;</button>';
     const sl = row.querySelector("input"), num = row.querySelector(".num");
     sl.value = s.feather; num.textContent = s.feather + " px";
@@ -959,12 +982,12 @@ function syncPanel() {
     sl.onchange = () => commitShapes(su);
     sl.onclick = e => e.stopPropagation();
     row.querySelector("button").onclick = e => { e.stopPropagation(); deleteShape(i); };
-    row.onclick = () => { S.shape = i; S.tool = "none"; syncPanel(); refresh(); };
+    row.onclick = () => editShape(i);
     list.appendChild(row); });
   const hasP = L.mask.length > 0, hasS = n > 0;
   $("maskhint").textContent = S.tool === "draw" ? "Click to add points. Click and drag for a curve. Click the first point, double-click or press Enter to close." :
     S.tool === "pick" ? "Click parts in the selected image to add or remove them." :
-    S.shape >= 0 ? "Drag points or handles (Alt = break handle). Double-click a point: corner / smooth. Right-click a point: delete. Drag inside: move." :
+    S.shape >= 0 ? "Drag points or handles (Alt = break handle). Ctrl+drag a point: pull out curve handles. Double-click a point: corner / smooth. Right-click a point: delete. Drag inside: move. Esc or click outside: done." :
     hasP && hasS ? "This layer grades the chosen parts, only inside the shapes. Click inside a shape to edit it." :
     hasP ? "This layer grades the chosen parts." : hasS ? "This layer grades inside the shapes. Click inside a shape to edit it; feather is the slider on each shape." :
     "Empty mask: choose parts and/or draw a shape, otherwise this layer changes nothing.";
