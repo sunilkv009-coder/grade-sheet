@@ -719,8 +719,25 @@ function buildTiles() {
       if (e.button !== 0) return;
       if (i !== S.sel) return select(i);                 // first click on another camera only selects it
       const su = suOf(cam);
-      if (!S.layer || !su || !su.px) return;
+      if (!su || !su.px) return;
       const [x, y] = pos(e);
+      // Ctrl+click: object selection. The part (stencil ID) under the cursor is added to / removed from this
+      // layer's mask; on Whole frame it starts a new layer. Ctrl+drag on a point of the selected shape still pulls
+      // out curve handles.
+      if ((e.ctrlKey || e.metaKey) && S.tool !== "draw" && !(S.layer && hitShape(cam, x, y))) {
+        if (!su.idpx) return toast("Recapture first: object selection needs the part-ID picture");
+        if (su.idState === "bad") return toast("The part-ID picture is not usable. Press Recapture all");
+        const id = idAt(su, Math.floor(x), Math.floor(y)), part = S.parts.find(p => p.id === id);
+        if (!S.layer) {
+          const free = [1, 2, 3].find(k => !su.layers[k].mask.length && !hasShape(su, k));
+          if (!free) return toast("Layers A, B and C are all in use: pick a layer first");
+          S.layer = free; S.shape = -1; }
+        toggleId(id);
+        const on = su.layers[S.layer].mask.includes(id);
+        toast((on ? "Selected " : "Removed ") + (id === 0 ? "background" : part ? part.name : "stencil ID " + id) + (on ? " on " : " from ") + LAYERS[S.layer]);
+        return;
+      }
+      if (!S.layer) return;
       if (S.tool === "draw") {
         if (!S.drawing) { su.shapes.push({ layer:S.layer, feather:20, closed:false, pts:[] }); S.shape = su.shapes.length - 1; S.drawing = true; }
         const s = su.shapes[S.shape];
@@ -997,7 +1014,7 @@ function syncPanel() {
     S.shape >= 0 ? "Drag points or handles (Alt = break handle). Ctrl+drag a point: pull out curve handles. Double-click a point: corner / smooth. Right-click a point: delete. Drag inside: move. Esc or click outside: done." :
     hasP && hasS ? "This layer grades the chosen parts, only inside the shapes. Click inside a shape to edit it." :
     hasP ? "This layer grades the chosen parts." : hasS ? "This layer grades inside the shapes. Click inside a shape to edit it; feather is the slider on each shape." :
-    "Empty mask: choose parts and/or draw a shape, otherwise this layer changes nothing.";
+    "Empty mask: Ctrl+click an object, choose parts and/or draw a shape, otherwise this layer changes nothing.";
   syncIdBox(); syncEdge();
   syncOutputs();
 }
