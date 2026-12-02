@@ -115,6 +115,7 @@ def observer():
     """Watches Unreal from outside during a capture. This process keeps running when Unreal stops ticking, so the
     log shows whether Unreal went quiet, what window was in front and what the GPU was doing at that moment."""
     path, last_status, quiet_logged, next_line = os.path.join(CAP_DIR, "state.json"), None, False, 0.0
+    back_to = [None]                                    # the window to put back in front after the capture
     while True:
         time.sleep(2)
         try:
@@ -129,11 +130,21 @@ def observer():
         if not st.get("busy"):
             if last_status is not None:
                 glog.info("observer: capture over (%s)" % st.get("status", ""))
+                if back_to[0]:                          # put the Grade Sheet window back in front
+                    glog.info("observer: Grade Sheet window back in front: %s" % gdiag.bring_to_front(back_to[0]))
+                    back_to[0] = None
             last_status, quiet_logged = None, False
             continue
         now = time.time()
         if last_status is None:                         # a capture just started: what else is using the GPU
             glog.info("observer: capture started | " + gdiag.gpu_summary())
+            # Unreal only draws the pictures properly while it is the window in front (its 'use less CPU in
+            # background' cannot be switched off from Python in 5.6), so bring Unreal to the front for the capture
+            ue = gdiag.window_of(st.get("pid"))
+            fg = gdiag.foreground_hwnd()
+            if ue and fg and fg != ue:
+                back_to[0] = fg
+                glog.info("observer: Unreal brought to the front for the capture: %s" % gdiag.bring_to_front(ue))
         if st.get("status") != last_status:
             last_status, quiet_logged = st.get("status"), False
         if now >= next_line:

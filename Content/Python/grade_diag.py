@@ -39,6 +39,59 @@ def foreground():
         return None
 
 
+def foreground_hwnd():
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        return ctypes.windll.user32.GetForegroundWindow() or None
+    except Exception:
+        return None
+
+
+def window_of(pid):
+    """The main (visible, titled, largest) top-level window of a process, or None."""
+    if os.name != "nt" or not pid:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u, found = ctypes.windll.user32, []
+        proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def cb(hwnd, _):
+            p = wintypes.DWORD()
+            u.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+            if p.value == pid and u.IsWindowVisible(hwnd) and u.GetWindowTextLengthW(hwnd) > 0:
+                r = wintypes.RECT()
+                u.GetWindowRect(hwnd, ctypes.byref(r))
+                found.append(((r.right - r.left) * (r.bottom - r.top), hwnd))
+            return True
+        u.EnumWindows(proc(cb), 0)
+        return max(found)[1] if found else None
+    except Exception:
+        return None
+
+
+def bring_to_front(hwnd):
+    """Put a window in front. Windows refuses this to a process that is not in front, unless a key event comes first
+    (the usual Alt-key workaround), so a harmless Alt press and release is sent before. Returns True on success."""
+    if os.name != "nt" or not hwnd:
+        return False
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        if u.IsIconic(hwnd):
+            u.ShowWindow(hwnd, 9)                                    # SW_RESTORE
+        u.keybd_event(0x12, 0, 0, 0)                                 # Alt down
+        u.keybd_event(0x12, 0, 2, 0)                                 # Alt up
+        u.SetForegroundWindow(hwnd)
+        u.BringWindowToTop(hwnd)
+        return u.GetForegroundWindow() == hwnd
+    except Exception:
+        return False
+
+
 def foreground_text(unreal_pid=None):
     f = foreground()
     if not f:

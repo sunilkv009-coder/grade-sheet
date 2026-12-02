@@ -155,6 +155,14 @@ def perf_settings():
             return unreal.get_default_object(cls)
         except Exception:
             pass
+    try:                                                       # the class by path, then its defaults object
+        c = unreal.load_class(None, "/Script/UnrealEd.EditorPerformanceSettings")
+        if c is not None:
+            obj = unreal.get_default_object(c)
+            obj.get_editor_property("throttle_cpu_when_not_foreground")
+            return obj
+    except Exception as e:
+        glog.info("editor performance settings by class path: %s" % e)
     for path in ("/Script/UnrealEd.Default__EditorPerformanceSettings",):
         for fn in ("find_object", "load_object"):
             f = getattr(unreal, fn, None)
@@ -769,6 +777,7 @@ class Bridge(object):
             d["layers"] = self.read_layers(s["id"])
             setups.append(d)
         state = {"capture_id": self.capture_id, "status": self.status, "busy": bool(self.cap_queue or self.shot_wait),
+                 "pid": os.getpid(),
                  "preview_id": self.preview_id, "progress": self.progress, "preview_key": self.preview_key, "variant_sets": self.variant_tables(),
                  "parts": self.parts, "levels": level_info(), "max_cams": MAX_CAMS, "result": self.result,
                  "all_cameras": [{"name": n, "level": lname(a.get_outer())} for n, a in sorted(self.cams.items())],
