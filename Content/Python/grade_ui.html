@@ -128,7 +128,8 @@
   .shape { display:flex; align-items:center; gap:8px; padding:5px 8px; border:1px solid var(--line); border-radius:8px; margin-top:6px; cursor:pointer; }
   .shape.sel { border-color:var(--shape); background:rgba(79,214,255,.08); }
   .shape .nm { width:72px; white-space:nowrap; } .shape .ly { font-size:10px; padding:0 4px; border-radius:4px; background:var(--panel2); color:var(--mute); }
-  .shape.other { opacity:.6; } .shape.other:hover { opacity:1; } .shape input { flex:1; --c:var(--shape); } .shape .num { width:38px; text-align:right; }
+  .shape.other { opacity:.6; } .shape.other:hover { opacity:1; } .shape input { flex:1; --c:var(--shape); } .shape .num { width:52px; text-align:right; } .shape .px { color:var(--mute); font-size:11px; margin-left:-4px; }
+  .shape input.num.bad { border-color:var(--warn); }
   .shape button { padding:0 7px; height:22px; }
   .hint { color:var(--mute); font-size:11px; margin-top:8px; }
   #sliders { padding:8px 16px 16px; }
@@ -975,12 +976,18 @@ function syncPanel() {
     row.className = "shape" + (i === S.shape ? " sel" : "") + (s.layer !== S.layer ? " other" : "");
     row.title = s.layer !== S.layer ? "On " + LAYERS[s.layer] + ": click to edit it there" : "Click to edit its points";
     row.innerHTML = '<span class="nm">Shape ' + (su.shapes.filter(x => x.closed).indexOf(s) + 1) + ' <b class="ly">' + "WABC"[s.layer] + '</b></span><input type="range" min="0" max="150" step="1" title="Feather">' +
-      '<span class="num"></span><button title="Delete shape">&times;</button>';
+      '<input type="number" class="num" min="0" step="1" title="Feather in pixels: type a value, Enter"><span class="px">px</span><button title="Delete shape">&times;</button>';
     const sl = row.querySelector("input"), num = row.querySelector(".num");
-    sl.value = s.feather; num.textContent = s.feather + " px";
-    sl.oninput = () => { s.feather = +sl.value; num.textContent = s.feather + " px"; liveShapes(su); };
+    sl.value = s.feather; num.value = s.feather;
+    sl.oninput = () => { s.feather = +sl.value; num.value = s.feather; liveShapes(su); };
     sl.onchange = () => commitShapes(su);
     sl.onclick = e => e.stopPropagation();
+    // typed feather (any value, also above the slider's 150)
+    num.onclick = e => e.stopPropagation(); num.onfocus = () => num.select();
+    num.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") num.blur(); else if (e.key === "Escape") { num.value = s.feather; num.blur(); } };
+    num.onchange = () => { const v = parseFloat(num.value);
+      if (!isFinite(v) || v < 0) { num.value = s.feather; num.classList.add("bad"); setTimeout(() => num.classList.remove("bad"), 900); return; }
+      s.feather = Math.round(v * 10) / 10; sl.value = Math.min(150, s.feather); num.value = s.feather; liveShapes(su); commitShapes(su); };
     row.querySelector("button").onclick = e => { e.stopPropagation(); deleteShape(i); };
     row.onclick = () => editShape(i);
     list.appendChild(row); });
