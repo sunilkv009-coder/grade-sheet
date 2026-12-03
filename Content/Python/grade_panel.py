@@ -28,7 +28,7 @@ SETTLE_SEC, SHOT_SEC, ID_SEC = 6.0, 0.5, 1.0
 SHOT_FRAMES = 64
 SHOT_TIMEOUT = 90.0                # a heavy scene can take a long time to render one high-resolution shot
 PARAM_NAMES = ["Blackpoint", "Whitepoint", "Lift", "Gain", "Multiply", "Offset", "Gamma",
-               "Shadows", "Midtones", "Highlights", "Saturation"]
+               "Shadows", "Midtones", "Highlights", "Contrast", "Saturation"]
 PREFIXES = ["", "L1_", "L2_", "L3_"]
 MAX_ID, MAX_CAMS = 255, 8
 WORDS = ["Mask"] + ["Mask%d" % j for j in range(1, 11)]   # 24 stencil IDs per scalar: IDs 1-24, 25-48, ... 241-255
