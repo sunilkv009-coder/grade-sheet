@@ -890,9 +890,25 @@ class Bridge(object):
             with open(os.path.join(CAP_DIR, "grades.json"), "w") as f:
                 json.dump(c.get("grades", {}), f, indent=1)
             self.save_cfg()
+            # The grade VALUES are in the instances (saved now). The volume that shows a camera's grade lives in its
+            # level: a level with unsaved changes (for example a volume the tool just made) loses it when Unreal
+            # closes. Unreal marks read-only (not checked out) levels it cannot save, so say which ones.
+            unsaved = []
+            try:
+                dirty = set(str(p.get_name()).split("/")[-1] for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages())
+                ro = set(l["name"] for l in level_info() if l["readonly"])
+                for st in self.cfg["setups"]:
+                    if st["target"] in dirty:
+                        unsaved.append("%s (%s%s)" % (st["cam"], st["target"], ", read-only: check it out first" if st["target"] in ro else ""))
+            except Exception:
+                glog.warn("could not list unsaved levels")
+            if unsaved:
+                glog.warn("save: grade volumes in levels with unsaved changes: " + ", ".join(unsaved))
             for x in problems:
                 warn("save: " + x)
-            self.write_state(("Saved %d grade setups (levels not saved: save them yourself when ready)" % len(self.cfg["setups"])) if not problems else
+            self.write_state(("Saved %d grade setups. " % len(self.cfg["setups"]) + (
+                "To keep them after Unreal closes, save these levels (their grade volume is not saved yet): "
+                + ", ".join(unsaved) if unsaved else "Levels not saved by the tool: save them yourself when ready")) if not problems else
                              "NOT everything was saved. " + "; ".join(problems[:3]) + (" (+%d more, see Log)" % (len(problems) - 3)
                                                                                      if len(problems) > 3 else ""))
         elif op == "preview":                                    # setup wizard: show this camera with these levels
