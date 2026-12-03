@@ -353,6 +353,23 @@ def _ours(obj):
         return False
 
 
+def switch_on(vol):
+    """Post Process Volume Settings as the studio wants them on every volume the tool makes or uses: Enabled,
+    Infinite Extent (Unbound), Blend Weight 1. Each is set and read back; a value that does not stick is logged."""
+    try:
+        vol.modify()
+    except Exception:
+        pass
+    for prop, val in (("enabled", True), ("unbound", True), ("blend_weight", 1.0)):
+        try:
+            if vol.get_editor_property(prop) != val:
+                vol.set_editor_property(prop, val)
+            if vol.get_editor_property(prop) != val:
+                glog.warn("  %s: %s did not stay %s" % (vol.get_actor_label(), prop, val))
+        except Exception as e:
+            glog.warn("  %s: could not set %s: %s" % (vol.get_actor_label(), prop, e))
+
+
 def drop_our_blendables(vol):
     """Remove the tool's materials from a volume's blendables, keeping everything else."""
     settings = vol.get_editor_property("settings")
@@ -606,7 +623,7 @@ class Bridge(object):
             if vol is not None:                                  # a volume with the setup's name is there: use it
                 vol.modify()
                 vol.tags = [str(t) for t in vol.tags if not str(t).startswith(VOL_TAG)] + [VOL_TAG + sid, ADOPTED_TAG]
-                vol.set_editor_property("unbound", True)
+                switch_on(vol)
                 self.ppvs[sid] = vol
                 glog.info("  using the existing volume %s in %s for %s" % (vol.get_actor_label(), s["target"], sid))
         if not vol:
@@ -614,7 +631,7 @@ class Bridge(object):
                 vol = self.spawn_volume(s["target"])
             except RuntimeError as e:
                 raise RuntimeError("%s, then open Cameras and levels and press Done again" % e)
-            vol.set_editor_property("unbound", True)
+            switch_on(vol)
             self.ppvs[sid] = vol
         self.name_volume(s)
         adopted = ADOPTED_TAG in [str(t) for t in vol.tags]
@@ -731,9 +748,7 @@ class Bridge(object):
                 try:
                     vol = self.spawn_volume(lv)
                     vol.set_actor_label(label)
-                    vol.set_editor_property("unbound", True)
-                    vol.set_editor_property("enabled", True)
-                    vol.set_editor_property("blend_weight", 1.0)
+                    switch_on(vol)
                     placed = "folder " + COLOR_GROUP
                     if group is not None:
                         try:
@@ -995,6 +1010,8 @@ class Bridge(object):
                 self.last_levels = list(s["levels"])
                 self.volume_here(s)
                 self.rest_state(s["id"])
+                if self.ppvs.get(s["id"]):
+                    switch_on(self.ppvs[s["id"]])
                 self.switch_variant(s)
                 les.pilot_level_actor(self.cams[s["cam"]])
         elif op == "eject":
@@ -1031,15 +1048,14 @@ class Bridge(object):
             set_blendables(vol, self.mi(sid), 1.0 if on else 0.0, 1.0 if sid == id_for else 0.0)
 
     def rest_state(self, active=None):
-        """Always-on setups enabled. A variant setup (for example a paint code) is enabled only while it is
-        the one being viewed; at rest it is off and the production script enables it by its name."""
+        """Every grade volume stays Enabled and Unbound (asked by the artist: nothing to tick by hand). Which paint's
+        volume counts is left to the Tool Suite tags / Variant Manager, never switched off by the tool."""
         for s in self.cfg["setups"]:
             vol = self.ppvs.get(s["id"])
             if vol:
                 set_blendables(vol, self.mi(s["id"]), 1.0, 0.0)
-                on = (not s.get("variant")) or s["id"] == active
-                if vol.get_editor_property("enabled") != on:
-                    vol.set_editor_property("enabled", on)
+                if not vol.get_editor_property("enabled") or not vol.get_editor_property("unbound"):
+                    switch_on(vol)
 
     def variant_sets(self):
         """Every Variant Manager table in the world: [(table name, [variants])]."""
