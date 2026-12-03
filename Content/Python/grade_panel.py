@@ -754,9 +754,10 @@ class Bridge(object):
         vol = self.ppvs.pop(sid, None)
         if vol:
             self.release_volume(vol)
-        for name in ("MI_Grade_", "T_Mask_"):
-            if eal.does_asset_exist(PKG + "/" + name + sid):
-                eal.delete_asset(PKG + "/" + name + sid)
+        # The setup's grade instance and mask texture are NOT deleted. A volume in a hidden level (which Unreal
+        # does not list) can still use them, and deleting a material that is in use crashed Unreal
+        # ("Pure virtual function being called" right after 'p4 delete MI_Grade_...'). Unused, they cost nothing.
+        glog.info("  kept %s/MI_Grade_%s (and its mask) on disk; delete it by hand once nothing uses it" % (PKG, sid))
 
     def configure(self, c):
         """Replace the whole list of cameras and setups (from the setup wizard)."""
