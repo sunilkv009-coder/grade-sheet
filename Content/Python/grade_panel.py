@@ -128,10 +128,28 @@ def sublevels():
     return {lname(l): l for l in levels[1:]}
 
 
+_MOUNTS = {}
+
+
+def package_file(pkg):
+    """Disk file of a map package: /Game/... in the project's Content, /<Plugin>/... in that plugin's Content."""
+    content = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir())
+    root, rest = pkg.lstrip("/").split("/", 1) if "/" in pkg.lstrip("/") else (pkg.lstrip("/"), "")
+    if root == "Game":
+        return os.path.join(content, rest + ".umap")
+    if root not in _MOUNTS:
+        _MOUNTS[root] = None
+        proj = os.path.dirname(os.path.normpath(content))
+        for base in (os.path.join(proj, "Plugins"),):
+            hits = glob.glob(os.path.join(base, "**", root, "Content"), recursive=True)
+            if hits:
+                _MOUNTS[root] = hits[0]
+                break
+    return os.path.join(_MOUNTS[root], rest + ".umap") if _MOUNTS[root] else ""
+
+
 def level_file(level):
-    pkg = level.get_outermost().get_name()                      # /Game/Folder/Name
-    return os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()),
-                        pkg[len("/Game/"):] + ".umap")
+    return package_file(level.get_outermost().get_name())
 
 
 def level_info():
@@ -875,8 +893,6 @@ class Bridge(object):
             self.rest_state()
             eal.save_directory(PKG, True, True)                  # the tool's own folder, changed assets only
             self.dirty_masks = set()
-            # Levels are NOT saved or checked out here: the volumes stay in the open levels and the artist saves the
-            # levels when ready (Unreal lists them as unsaved).
             problems = []
             subs = sublevels()
             for st in self.cfg["setups"]:                        # every grade volume must be in its own level
@@ -886,29 +902,38 @@ class Bridge(object):
                 where = lname(vol.get_outer()) if vol else None
                 if where != st["target"]:
                     problems.append("%s / %s: %s" % (st["cam"], st["name"], "no grade volume, and it could not be made (see Log)" if not where else "volume is in %s, not %s" % (where, st["target"])))
-            glog.info("save grades: %s (levels are not saved by the tool)" % PKG)
+            glog.info("save grades: %s" % PKG)
             with open(os.path.join(CAP_DIR, "grades.json"), "w") as f:
                 json.dump(c.get("grades", {}), f, indent=1)
             self.save_cfg()
             # The grade VALUES are in the instances (saved now). The volume that shows a camera's grade lives in its
-            # level: a level with unsaved changes (for example a volume the tool just made) loses it when Unreal
-            # closes. Unreal marks read-only (not checked out) levels it cannot save, so say which ones.
+            # grade level, so a grade level with unsaved changes is saved too, read-only or not (asked by the artist:
+            # the read-only flag is cleared on disk; nothing is checked out). Only the setups' grade levels, and only
+            # when they have unsaved changes; no level is shown or hidden.
             unsaved = []
             try:
-                dirty = set(str(p.get_name()).split("/")[-1] for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages())
-                ro = set(l["name"] for l in level_info() if l["readonly"])
-                for st in self.cfg["setups"]:
-                    if st["target"] in dirty:
-                        unsaved.append("%s (%s%s)" % (st["cam"], st["target"], ", read-only: check it out first" if st["target"] in ro else ""))
+                targets = set(st["target"] for st in self.cfg["setups"])
+                pkgs = [p for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()
+                        if str(p.get_name()).split("/")[-1] in targets]
+                for p in pkgs:
+                    f = package_file(str(p.get_name()))
+                    if f and os.path.exists(f) and not os.access(f, os.W_OK):
+                        os.chmod(f, os.stat(f).st_mode | 0o222)
+                        glog.info("  %s: read-only flag cleared to save it" % f)
+                if pkgs:
+                    ok = unreal.EditorLoadingAndSavingUtils.save_packages(pkgs, True)
+                    glog.info("save grades: grade levels %s saved: %s" % (", ".join(str(p.get_name()) for p in pkgs), ok))
+                left = set(str(p.get_name()).split("/")[-1] for p in unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages())
+                unsaved = ["%s (%s)" % (st["cam"], st["target"]) for st in self.cfg["setups"] if st["target"] in left]
             except Exception:
-                glog.warn("could not list unsaved levels")
+                glog.error("could not save the grade levels")
             if unsaved:
-                glog.warn("save: grade volumes in levels with unsaved changes: " + ", ".join(unsaved))
+                glog.warn("save: grade levels that could not be saved: " + ", ".join(unsaved))
             for x in problems:
                 warn("save: " + x)
             self.write_state(("Saved %d grade setups. " % len(self.cfg["setups"]) + (
-                "To keep them after Unreal closes, save these levels (their grade volume is not saved yet): "
-                + ", ".join(unsaved) if unsaved else "Levels not saved by the tool: save them yourself when ready")) if not problems else
+                "These grade levels could NOT be saved (see Log): " + ", ".join(unsaved) if unsaved
+                else "Grade levels saved")) if not problems else
                              "NOT everything was saved. " + "; ".join(problems[:3]) + (" (+%d more, see Log)" % (len(problems) - 3)
                                                                                      if len(problems) > 3 else ""))
         elif op == "preview":                                    # setup wizard: show this camera with these levels
