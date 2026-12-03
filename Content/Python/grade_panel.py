@@ -198,6 +198,10 @@ def perf_settings():
 
 def set_visible(level, on):
     """Show or hide a level WITHOUT marking it as changed (so it never ends up in the save dialog)."""
+    try:
+        _SET_VIS[level.get_path_name()] = bool(on)
+    except Exception:
+        pass
     if _DONT_MODIFY is not None:
         try:
             return unreal.EditorLevelUtils.set_level_visibility(level, on, False, _DONT_MODIFY)
@@ -206,10 +210,32 @@ def set_visible(level, on):
     unreal.EditorLevelUtils.set_level_visibility(level, on, False)
 
 
+_SET_VIS = {}           # what the tool itself last set per level (path -> bool): used when Unreal cannot tell
+
+
 def is_visible(level):
-    """True / False, or None when this engine version cannot tell (then visibility is always set)."""
+    """True / False, or None when it cannot be told. Tries Unreal's own answer, then the level's streaming object,
+    then what the tool itself last set."""
     try:
         return bool(unreal.EditorLevelUtils.is_level_visible(level))
+    except Exception:
+        pass
+    try:
+        for st in get_world().get_streaming_levels():
+            if st.get_loaded_level() == level:
+                for prop in ("should_be_visible_in_editor", "b_should_be_visible_in_editor"):
+                    try:
+                        return bool(st.get_editor_property(prop))
+                    except Exception:
+                        pass
+                try:
+                    return bool(st.is_level_visible())
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    try:
+        return _SET_VIS.get(level.get_path_name())
     except Exception:
         return None
 
@@ -243,8 +269,17 @@ def release_memory():
 
 
 def restore_levels(vis):
-    """Put level visibility back the way it was when the panel opened (vis: name -> visible)."""
-    show_levels([n for n in sublevels() if vis.get(n) is not False])      # unknown = visible
+    """Put level visibility back the way it was (vis: name -> True / False / None). Only levels whose earlier state
+    is KNOWN are changed: an unknown one is left as it is (treating unknown as visible showed every level at once)."""
+    subs = sublevels()
+    hide = [subs[n] for n, v in vis.items() if v is False and n in subs and is_visible(subs[n]) is not False]
+    show = [subs[n] for n, v in vis.items() if v is True and n in subs and is_visible(subs[n]) is not True]
+    for l in hide:
+        set_visible(l, False)
+    if hide and show:
+        release_memory()
+    for l in show:
+        set_visible(l, True)
 
 
 def redraw():
@@ -669,9 +704,11 @@ class Bridge(object):
         made, skipped, failed = [], [], []
         vis = {n: is_visible(l) for n, l in sublevels().items()}
         subs = sublevels()
+        shown = []
         for lv in levels:                                        # Unreal does not list actors of hidden levels, so
             if lv in subs and vis.get(lv) is not True:           # show them first; put back at the end
                 set_visible(subs[lv], True)
+                shown.append(lv)
         actors = eas.get_all_level_actors()
         for lv in levels:
             have = {a.get_actor_label().lower(): a for a in actors
@@ -714,7 +751,12 @@ class Bridge(object):
                     failed.append("%s in %s: %s" % (label, lv, e))
                     locked = "locked" in str(e)
                     glog.error("  could not make %s in %s" % (label, lv))
-        restore_levels(vis)
+        for lv in shown:                                         # hide again only what was shown here
+            if vis.get(lv) is not True and lv in subs:
+                set_visible(subs[lv], False)
+        if shown:
+            release_memory()
+        glog.info("colour PPVs: levels shown for it and hidden again: %s" % (", ".join(shown) or "none"))
         glog.info("colour PPVs: %d made, %d already there, %d failed" % (len(made), len(skipped), len(failed)))
         return {"made": made, "skipped": skipped, "failed": failed}
 
