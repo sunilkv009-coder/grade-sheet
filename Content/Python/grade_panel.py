@@ -374,47 +374,9 @@ class Bridge(object):
             except Exception:
                 warn("could not read " + CFG)
         self.scan()
-        self.ensure_volumes("open")
         renamed = [ppv_label(s) for s in self.cfg["setups"] if self.name_volume(s)]
         if renamed:                                              # volumes from an older version get the studio names
             info("renamed volumes: " + ", ".join(renamed))
-
-    def ensure_volumes(self, why):
-        """Every setup must have its grade volume: one that does not exist (deleted, never saved, lost in a crash)
-        is created again in the setup's level, with its grade instance. Returns the problems, if any."""
-        made, found, problems = [], [], []
-        subs = sublevels()
-        for st in self.cfg["setups"]:
-            if st["id"] in self.ppvs:
-                continue
-            # one setup at a time: show only its grade level, find (or make) its volume there, hide it again, so
-            # several cameras' heavy levels are never loaded together (that crashed Unreal's Vulkan renderer)
-            lv = subs.get(st["target"])
-            was = is_visible(lv) if lv is not None else True
-            try:
-                if lv is not None and was is not True:
-                    set_visible(lv, True)
-                vol = self.volume_in_level(st)
-                if vol is not None:                              # it was there, only hidden: Unreal did not list it
-                    self.ppvs[st["id"]] = vol
-                    found.append(st["id"])
-                else:
-                    self.ensure_setup(st)
-                    made.append(st["id"])
-            except Exception as e:
-                glog.error("%s: could not make the grade volume of %s: %s" % (why, st["id"], e))
-                problems.append("%s / %s: %s" % (st["cam"], st["name"], e))
-            finally:
-                if lv is not None and was is False and is_visible(lv) is not False:
-                    set_visible(lv, False)
-                    release_memory()
-        if found:
-            glog.info("%s: grade volumes found in hidden levels: %s" % (why, ", ".join(found)))
-        if made:
-            self.rest_state()
-            self.restore_current()
-            info("%s: made missing grade volumes: %s" % (why, ", ".join(made)))
-        return problems
 
     def scan(self):
         """Cameras, grade volumes and stencil parts currently in the world."""
@@ -581,6 +543,12 @@ class Bridge(object):
             self.release_volume(vol)                             # target level changed: rebuild it there
             vol = None
         if not vol:
+            lvl = sublevels().get(s["target"])
+            if lvl is not None and is_visible(lvl) is False:
+                # its level is hidden: Unreal does not list what is in it, so the volume may well be there. Never
+                # show the level here (several cameras' levels loaded at once crashed Unreal); the volume is found
+                # or made when this camera's levels are shown (capture, look through).
+                return
             vol = self.existing_volume(s)
             if vol is not None:                                  # a volume with the setup's name is there: use it
                 vol.modify()
@@ -600,6 +568,25 @@ class Bridge(object):
         if not adopted and vol.get_editor_property("priority") != 10.0 + float(s.get("order", 0)):
             vol.set_editor_property("priority", 10.0 + float(s.get("order", 0)))
         set_blendables(vol, mi, 1.0, 0.0)
+
+    def volume_here(self, s):
+        """While a camera's own levels are shown (capture, look through): its setup's volume is found in them, or
+        made if it truly does not exist. Only then, never for hidden levels."""
+        if s["id"] in self.ppvs:
+            return
+        subs = sublevels()
+        if s["target"] in subs and is_visible(subs[s["target"]]) is False:
+            glog.warn("  %s: grade level %s is not among the camera's levels; volume not checked" % (s["id"], s["target"]))
+            return
+        vol = self.volume_in_level(s)
+        if vol is not None:
+            self.ppvs[s["id"]] = vol
+            return
+        try:
+            self.ensure_setup(s)
+            glog.info("  %s: grade volume made in %s" % (s["id"], s["target"]))
+        except Exception as e:
+            glog.error("  %s: could not make the grade volume: %s" % (s["id"], e))
 
     def volume_in_level(self, s):
         """The setup's own volume (tagged by the tool) in its grade level, once that level is visible."""
@@ -635,8 +622,8 @@ class Bridge(object):
         level = sublevels().get(target)
         if not level:
             raise RuntimeError("Level %s is not loaded" % target)
-        if is_visible(level) is not True:
-            set_visible(level, True)
+        if is_visible(level) is False:
+            raise RuntimeError("Level %s is hidden" % target)
         les.set_current_level_by_name(target)
         vol = eas.spawn_actor_from_class(unreal.PostProcessVolume, unreal.Vector(0, 0, 0))
         self.restore_current()
@@ -880,8 +867,9 @@ class Bridge(object):
             les.set_current_level_by_name(lname(unreal.EditorLevelUtils.get_levels(get_world())[0]))
             self.write_state("Created level " + name)
         elif op == "save":
+            # Save touches NO levels: grade values live in the grade material instances (assets), which need no
+            # level loaded. Showing camera levels here loaded several heavy car levels at once and crashed Unreal.
             self.scan()
-            self.ensure_volumes("save")
             for sid, layers in c.get("grades", {}).items():
                 self.apply(sid, layers)
             self.rest_state()
@@ -890,8 +878,11 @@ class Bridge(object):
             # Levels are NOT saved or checked out here: the volumes stay in the open levels and the artist saves the
             # levels when ready (Unreal lists them as unsaved).
             problems = []
+            subs = sublevels()
             for st in self.cfg["setups"]:                        # every grade volume must be in its own level
                 vol = self.ppvs.get(st["id"])
+                if not vol and st["target"] in subs and is_visible(subs[st["target"]]) is not True:
+                    continue                                     # level hidden: its volume is checked when shown
                 where = lname(vol.get_outer()) if vol else None
                 if where != st["target"]:
                     problems.append("%s / %s: %s" % (st["cam"], st["name"], "no grade volume, and it could not be made (see Log)" if not where else "volume is in %s, not %s" % (where, st["target"])))
@@ -918,6 +909,7 @@ class Bridge(object):
             if s and s["cam"] in self.cams:
                 show_levels(s["levels"])
                 self.last_levels = list(s["levels"])
+                self.volume_here(s)
                 self.rest_state(s["id"])
                 self.switch_variant(s)
                 les.pilot_level_actor(self.cams[s["cam"]])
@@ -938,7 +930,6 @@ class Bridge(object):
                 self.write_state("Capture stopped")
         elif op == "capture":
             self.scan()                                          # pick up newly assigned part IDs
-            self.ensure_volumes("capture")
             self.start_capture(c.get("ids"))
         elif op == "py":                                         # run another script from the Scripts folder
             path = os.path.abspath(os.path.join(HERE, os.path.basename(c.get("file", ""))))
@@ -1206,11 +1197,16 @@ class Bridge(object):
             return self.write_state("Capture finished")
         s = self.setup(step[1])
         cam = self.cams.get(s["cam"]) if s else None
+        if s and not cam and kind == "state":                    # camera in a hidden level: show its levels, look again
+            show_levels(s["levels"])
+            self.scan()
+            cam = self.cams.get(s["cam"])
         if not cam:
             return
         if kind == "state":
             show_levels(s["levels"])
             self.last_levels = list(s["levels"])
+            self.volume_here(s)
             self.switch_variant(s)
             les.pilot_level_actor(cam)                           # look through the camera while the lighting settles
             glog.info("  %s / %s: levels %s, variants %s" % (s["cam"], s["name"], ", ".join(s["levels"]),
