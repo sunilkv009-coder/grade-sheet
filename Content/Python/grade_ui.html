@@ -276,8 +276,8 @@
 const P = [["Blackpoint",0,-0.25,0.5],["Whitepoint",1,0.25,2],["Lift",0,-0.25,0.25],["Gain",1,0,2],
            ["Multiply",1,0,3],["Offset",0,-0.25,0.25],["Gamma",1,0.2,3],
            ["Shadows",1,0,2],["Midtones",1,0,2],["Highlights",1,0,2],
-           ["Saturation",1,0,2,true]];
-const NP = P.length, SAT = P.findIndex(p => p[0] === "Saturation");
+           ["Contrast",1,0.3,2.5],["Saturation",1,0,2,true]];
+const NP = P.length, SAT = P.findIndex(p => p[0] === "Saturation"), CON = P.findIndex(p => p[0] === "Contrast");
 const LAYERS = ["Whole frame","Layer A","Layer B","Layer C"];
 const NL = LAYERS.length, TRIM = 0.5, PATCH = 4, MAXID = 256;
 const $ = id => document.getElementById(id);
@@ -326,7 +326,8 @@ function gradeRGB(rgb, p) {
   const l = Math.min(1, Math.max(0, 0.2126 * g[0] + 0.7152 * g[1] + 0.0722 * g[2]));
   const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const ws = 1 - ss(0, 0.35, l), wh = ss(0.55, 1, l), wm = 1 - ws - wh;
-  const t = g.map((v, c) => v * (ws * p.Shadows[c] + wm * p.Midtones[c] + wh * p.Highlights[c]));
+  const t0 = g.map((v, c) => v * (ws * p.Shadows[c] + wm * p.Midtones[c] + wh * p.Highlights[c]));
+  const t = t0.map((v, c) => 0.5 * Math.pow(Math.max(v, 0) / 0.5, p.Contrast[c]));   // contrast around mid grey
   const lt = 0.2126 * t[0] + 0.7152 * t[1] + 0.0722 * t[2];          // saturation last: 1 = unchanged, 0 = grey
   return t.map((v, c) => Math.max(0, lt + (v - lt) * p.Saturation[c]));
 }
@@ -363,6 +364,7 @@ vec3 grade(vec3 x, int k){
   float l = clamp(dot(y, vec3(.2126, .7152, .0722)), 0., 1.);
   float ws = 1. - smoothstep(0., .35, l), wh = smoothstep(.55, 1., l);
   vec3 t = y * (ws * uP[b+7] + (1. - ws - wh) * uP[b+8] + wh * uP[b+9]);
+  t = .5 * pow(max(t, vec3(0.)) / .5, uP[b+${CON}]);                     // contrast around mid grey
   float lt = dot(t, vec3(.2126, .7152, .0722));
   return max(vec3(lt) + (t - lt) * uP[b+${SAT}], vec3(0.));
 }
@@ -883,7 +885,7 @@ function buildPanel() {
     b.onclick = () => { cancelDraw(); S.layer = k; S.shape = -1; if (!k) S.tool = "none"; syncPanel(); refresh(); }; tabs.appendChild(b); });
   const box = $("sliders"), VT = "Type a value and press Enter (Esc cancels). Arrow up / down: 0.001 steps, with Shift 0.01";
   for (const [name, def, lo, hi, single] of P) {
-    const head = name === "Shadows" ? "Tonal ranges" : name === "Saturation" ? "Colour" : "";
+    const head = name === "Shadows" ? "Tonal ranges" : name === "Contrast" ? "Contrast & colour" : "";
     if (head) { const h = document.createElement("p"); h.className = "lbl sp"; h.textContent = head; box.appendChild(h); }
     const row = document.createElement("div"); row.className = "row";
     row.innerHTML = '<div class="rh"><span class="nm" title="Double-click to reset">' + name + '</span>' +

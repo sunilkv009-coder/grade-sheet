@@ -4,6 +4,7 @@ and engine version without shipping .uasset files.
     M_NukeGrade   post process grade: whole frame + layers A, B, C
                   each layer = Nuke Grade (blackpoint, whitepoint, lift, gain, multiply, offset, gamma)
                                + tonal gains (shadows, midtones, highlights)
+                               + contrast (power curve around mid grey 0.5, per channel; 1 = unchanged)
                                + saturation (applied last, around the Rec.709 luminance)
                   each layer's mask = (stencil parts / background, if chosen) x (drawn shapes, if drawn)
                   the stencil part of a mask can grow / shrink (dilate / erode) and soften (blur) at its edge
@@ -13,10 +14,10 @@ and engine version without shipping .uasset files.
 import os, struct, zlib
 import unreal
 
-VERSION = "7"                      # bump to rebuild the materials in existing projects
+VERSION = "8"                      # bump to rebuild the materials in existing projects
 PARAMS = [("Blackpoint", 0.0), ("Whitepoint", 1.0), ("Lift", 0.0), ("Gain", 1.0),
           ("Multiply", 1.0), ("Offset", 0.0), ("Gamma", 1.0),
-          ("Shadows", 1.0), ("Midtones", 1.0), ("Highlights", 1.0), ("Saturation", 1.0)]
+          ("Shadows", 1.0), ("Midtones", 1.0), ("Highlights", 1.0), ("Contrast", 1.0), ("Saturation", 1.0)]
 LAYERS = [("", "0 Whole frame"), ("L1_", "1 Layer A"), ("L2_", "2 Layer B"), ("L3_", "3 Layer C")]
 mel = unreal.MaterialEditingLibrary
 eal = unreal.EditorAssetLibrary
@@ -190,7 +191,12 @@ def build_grade(mat, none_tex):
         wm = op(S, op(S, one, ws, 100, y0 + 700), wh, 200, y0 + 700)
         gain = op(A, op(A, op(M, p["Shadows"], ws, 300, y0 + 400), op(M, p["Midtones"], wm, 300, y0 + 700), 450, y0 + 500),
                   op(M, p["Highlights"], wh, 300, y0 + 550), 600, y0 + 500)
-        toned = op(M, g, gain, 750, y0)
+        toned0 = op(M, g, gain, 700, y0)
+        # contrast (like Nuke ColorCorrect, pivot = mid grey 0.5 of the displayed picture):
+        #   out = 0.5 * (max(x, 0) / 0.5) ^ contrast           (1 = unchanged, > 1 more contrast, < 1 flatter)
+        piv = const(0.5, 650, y0 + 150)
+        ratio = op(D, op(unreal.MaterialExpressionMax, toned0, zero, 700, y0 + 100), piv, 750, y0 + 100)
+        toned = op(M, op(unreal.MaterialExpressionPower, ratio, p["Contrast"], 800, y0 + 100, "Base", "Exp"), piv, 850, y0)
         # saturation: out = max(luma + (colour - luma) * saturation, 0)    (1 = unchanged, 0 = grey)
         lum = op(unreal.MaterialExpressionDotProduct, toned, luma, 900, y0 + 200)
         return op(unreal.MaterialExpressionMax,
