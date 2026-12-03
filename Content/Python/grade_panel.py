@@ -197,19 +197,36 @@ def is_visible(level):
 
 
 def show_levels(names):
-    """names = levels to show (None = all)."""
-    for n, l in sublevels().items():
-        on = names is None or n in names
-        if is_visible(l) is not on:
-            set_visible(l, on)
+    """names = levels to show (None = keep what is visible now; never show every level at once: with dozens of car,
+    studio and variant levels that loads everything into the GPU and has crashed Unreal's Vulkan renderer).
+    Levels to hide are hidden FIRST and their memory released before new ones are shown, so two sets of heavy
+    levels are never loaded together."""
+    if names is None:
+        return
+    subs = sublevels()
+    hide = [l for n, l in subs.items() if n not in names and is_visible(l) is not False]
+    show = [l for n, l in subs.items() if n in names and is_visible(l) is not True]
+    for l in hide:
+        set_visible(l, False)
+    if hide and show:
+        release_memory()
+    for l in show:
+        set_visible(l, True)
+    if hide or show:
+        glog.info("    levels: %d hidden, %d shown" % (len(hide), len(show)))
+
+
+def release_memory():
+    """Let Unreal free what hidden levels used (garbage collection), before more is loaded."""
+    try:
+        unreal.SystemLibrary.collect_garbage()
+    except Exception:
+        pass
 
 
 def restore_levels(vis):
     """Put level visibility back the way it was when the panel opened (vis: name -> visible)."""
-    for n, l in sublevels().items():
-        on = vis.get(n) is not False                    # unknown = visible
-        if is_visible(l) is not on:
-            set_visible(l, on)
+    show_levels([n for n in sublevels() if vis.get(n) is not False])      # unknown = visible
 
 
 def redraw():
@@ -1375,6 +1392,12 @@ try:
         _w, _active = grade_vulkan.ensure()
         if not _active:
             warn("Vulkan crash fix written to your editor settings: restart Unreal once for it to take effect")
+            for _p in grade_vulkan._inis():
+                try:
+                    _has = "MaxResourceUniformTexelBufferCount=" in open(_p, encoding="utf-8-sig").read()
+                except Exception:
+                    _has = False
+                glog.info("  Vulkan limit in %s: %s" % (_p, "yes" if _has else "NO"))
             SESSION.bridge.write_state("Restart Unreal once to apply the Vulkan crash fix (raised the descriptor limit)")
         else:
             glog.info("Vulkan descriptor limit: ok (%s)" % ", ".join("%s=%d" % (n, grade_vulkan.current(n)) for n in grade_vulkan.LIMITS))
