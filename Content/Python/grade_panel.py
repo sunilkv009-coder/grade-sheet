@@ -382,16 +382,34 @@ class Bridge(object):
     def ensure_volumes(self, why):
         """Every setup must have its grade volume: one that does not exist (deleted, never saved, lost in a crash)
         is created again in the setup's level, with its grade instance. Returns the problems, if any."""
-        made, problems = [], []
+        made, found, problems = [], [], []
+        subs = sublevels()
         for st in self.cfg["setups"]:
             if st["id"] in self.ppvs:
                 continue
+            # one setup at a time: show only its grade level, find (or make) its volume there, hide it again, so
+            # several cameras' heavy levels are never loaded together (that crashed Unreal's Vulkan renderer)
+            lv = subs.get(st["target"])
+            was = is_visible(lv) if lv is not None else True
             try:
-                self.ensure_setup(st)
-                made.append(st["id"])
+                if lv is not None and was is not True:
+                    set_visible(lv, True)
+                vol = self.volume_in_level(st)
+                if vol is not None:                              # it was there, only hidden: Unreal did not list it
+                    self.ppvs[st["id"]] = vol
+                    found.append(st["id"])
+                else:
+                    self.ensure_setup(st)
+                    made.append(st["id"])
             except Exception as e:
                 glog.error("%s: could not make the grade volume of %s: %s" % (why, st["id"], e))
                 problems.append("%s / %s: %s" % (st["cam"], st["name"], e))
+            finally:
+                if lv is not None and was is False and is_visible(lv) is not False:
+                    set_visible(lv, False)
+                    release_memory()
+        if found:
+            glog.info("%s: grade volumes found in hidden levels: %s" % (why, ", ".join(found)))
         if made:
             self.rest_state()
             self.restore_current()
@@ -582,6 +600,15 @@ class Bridge(object):
         if not adopted and vol.get_editor_property("priority") != 10.0 + float(s.get("order", 0)):
             vol.set_editor_property("priority", 10.0 + float(s.get("order", 0)))
         set_blendables(vol, mi, 1.0, 0.0)
+
+    def volume_in_level(self, s):
+        """The setup's own volume (tagged by the tool) in its grade level, once that level is visible."""
+        tag = VOL_TAG + s["id"]
+        for a in eas.get_all_level_actors():
+            if (isinstance(a, unreal.PostProcessVolume) and lname(a.get_outer()) == s["target"]
+                    and tag in [str(t) for t in a.tags]):
+                return a
+        return None
 
     def existing_volume(self, s):
         """A post process volume in the setup's level named like the setup (before or after tagging) that no other
