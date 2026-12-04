@@ -1187,7 +1187,8 @@ document.addEventListener("click", e => { if (!e.target.closest(".dd")) { $("lvm
   if (W && W.menuOpen && $("wiz").classList.contains("open")) { W.menuOpen = false; renderWizard(); } } });
 $("undo").onclick = () => undoStep(); $("redo").onclick = () => redoStep();
 $("recap").onclick = () => { post({ op:"capture", ids:S.cams.map(c => suOf(c).id) }); toast("Capture requested"); };
-$("save").onclick = () => { post({ op:"save", grades:Object.fromEntries(S.setups.map(su => [su.id, payload(su)])) }); toast("Saving"); };
+$("save").onclick = () => { post({ op:"save", grades:Object.fromEntries(S.setups.map(su => [su.id, payload(su)])) });
+  $("status").textContent = "Saving… (Unreal comes to the front for a moment if it is slow to start)"; S.toastUntil = Date.now() + 60000; };
 window.addEventListener("resize", () => S.cams.forEach(renderOverlay));
 </script>
 
@@ -1489,6 +1490,7 @@ async function pollOnce() {
   if (st) { S.lastOk = Date.now();
     if (W && W.mode === "cpwait" && st.result && st.result.id === W.req) { W.res = st.result; W.mode = "cpdone"; S.levels = st.levels || S.levels; renderWizard(); }
     if (st.variant_sets) S.variantSets = st.variant_sets;
+    if (st.status !== S.lastUeStatus) { if (S.lastUeStatus !== undefined && /save/i.test(st.status || "")) S.toastUntil = 0; S.lastUeStatus = st.status; }
     if (Date.now() > S.toastUntil) $("status").textContent = st.status || (S.cams.length + " cameras");
     // problems (save failed, setup errors) stay on screen until dismissed
     if (st.status !== S.lastStatus) { S.lastStatus = st.status;
