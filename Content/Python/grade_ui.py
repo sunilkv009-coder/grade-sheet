@@ -116,8 +116,37 @@ def observer():
     log shows whether Unreal went quiet, what window was in front and what the GPU was doing at that moment."""
     path, last_status, quiet_logged, next_line = os.path.join(CAP_DIR, "state.json"), None, False, 0.0
     back_to = [None]                                    # the window to put back in front after the capture
+    nudged = None                                       # window to put back after a command Unreal was slow to take
+    tick = 0
     while True:
-        time.sleep(2)
+        time.sleep(0.5)
+        # A command (Save grades, Done, ...) that Unreal has not picked up within 1.5 s: Unreal is asleep in the
+        # background (it only runs properly while it is the window in front). Bring it to the front until the
+        # command is taken and done, then put the Grade Sheet window back.
+        try:
+            waiting = [f for f in os.listdir(CMD_DIR) if f.endswith(".json")
+                       and time.time() - os.path.getmtime(os.path.join(CMD_DIR, f)) > 1.5]
+        except Exception:
+            waiting = []
+        try:
+            with open(os.path.join(CAP_DIR, "state.json")) as f:
+                st0 = json.load(f)
+        except Exception:
+            st0 = {}
+        if waiting and nudged is None and not back_to[0]:
+            ue = gdiag.window_of(st0.get("pid"))
+            fg = gdiag.foreground_hwnd()
+            if ue and fg and fg != ue:
+                nudged = fg
+                glog.info("observer: Unreal was slow to take a command; brought to the front: %s"
+                          % gdiag.bring_to_front(ue))
+        elif nudged is not None and not waiting and not st0.get("busy"):
+            time.sleep(1.0)                             # let it finish the command it just took
+            glog.info("observer: Grade Sheet window back in front: %s" % gdiag.bring_to_front(nudged))
+            nudged = None
+        tick += 1
+        if tick % 4:
+            continue
         try:
             with open(path) as f:
                 st = json.load(f)

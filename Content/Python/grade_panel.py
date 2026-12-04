@@ -356,13 +356,15 @@ def _ours(obj):
 def switch_on(vol):
     """Post Process Volume Settings as the studio wants them on every volume the tool makes or uses: Enabled,
     Infinite Extent (Unbound), Blend Weight 1. Each is set and read back; a value that does not stick is logged."""
-    try:
-        vol.modify()
-    except Exception:
-        pass
+    # only touch (and so mark the level unsaved) when a value really is wrong: marking every grade level changed on
+    # each save made Save grades write whole heavy levels every time
     for prop, val in (("enabled", True), ("unbound", True), ("blend_weight", 1.0)):
         try:
             if vol.get_editor_property(prop) != val:
+                try:
+                    vol.modify()
+                except Exception:
+                    pass
                 vol.set_editor_property(prop, val)
             if vol.get_editor_property(prop) != val:
                 glog.warn("  %s: %s did not stay %s" % (vol.get_actor_label(), prop, val))
@@ -943,6 +945,7 @@ class Bridge(object):
             les.set_current_level_by_name(lname(unreal.EditorLevelUtils.get_levels(get_world())[0]))
             self.write_state("Created level " + name)
         elif op == "save":
+            t_save = time.time()
             # Save touches NO levels: grade values live in the grade material instances (assets), which need no
             # level loaded. Showing camera levels here loaded several heavy car levels at once and crashed Unreal.
             self.scan()
@@ -960,7 +963,7 @@ class Bridge(object):
                 where = lname(vol.get_outer()) if vol else None
                 if where != st["target"]:
                     problems.append("%s / %s: %s" % (st["cam"], st["name"], "no grade volume, and it could not be made (see Log)" if not where else "volume is in %s, not %s" % (where, st["target"])))
-            glog.info("save grades: %s" % PKG)
+            glog.info("save grades: %s (%.1f s so far)" % (PKG, time.time() - t_save))
             with open(os.path.join(CAP_DIR, "grades.json"), "w") as f:
                 json.dump(c.get("grades", {}), f, indent=1)
             self.save_cfg()
