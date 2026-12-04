@@ -10,7 +10,7 @@ before Unreal starts: this writes it into the user's own editor config (Saved/Co
 import os
 import unreal
 
-LIMITS = {"r.Vulkan.Bindless.MaxResourceUniformTexelBufferCount": 256 * 1024}
+LIMITS = {"r.Vulkan.Bindless.MaxResourceUniformTexelBufferCount": 512 * 1024}
 
 
 def _inis():
