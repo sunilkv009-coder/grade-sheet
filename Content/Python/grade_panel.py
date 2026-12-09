@@ -1240,6 +1240,9 @@ class Bridge(object):
         is ended first, so levels, grades and editor settings are never left the way the capture had them.
         Returns the ids of the setups that were not captured yet."""
         left = []
+        t0 = time.time()
+        glog.info("stop: the Grade Sheet is closing (capture running: %s, visible levels: %d)" % (
+            bool(self.cap_queue or self.shot_wait), sum(1 for l in sublevels().values() if is_visible(l))))
         if self.cap_queue or self.shot_wait:
             left = self.cap_ids[self.progress[0]:]
             glog.warn("capture ended early, not captured: " + (", ".join(left) or "none"))
@@ -1248,6 +1251,7 @@ class Bridge(object):
         if self.handle is not None:
             unreal.unregister_slate_post_tick_callback(self.handle)
             self.handle = None
+        glog.info("stop: done in %.1f s; the Grade Sheet no longer runs in Unreal" % (time.time() - t0))
         return left
 
     def capture_step(self):
