@@ -426,7 +426,8 @@ class Bridge(object):
         self.slate_sleep, self.realtime = None, None       # editor settings changed for a capture (None = untouched)
         self.cap_ids, self.progress, self.gone_logged = [], [0, 0], False
         self.in_tick, self.reentered = False, 0                 # see tick()
-        self.perf_note = ""                                # shown while capturing when Unreal may stop drawing
+        self.perf_note = ""
+        self.changed = set()                                # shown while capturing when Unreal may stop drawing
         self.shot_delay = None                             # r.HighResScreenshotDelay before a picture (None = untouched)
         self.last_levels = None                            # levels of the setup shown last (capture, or View in Unreal)
         self.result = None                                 # answer to the last one-off job (e.g. colour PPVs), for the window
@@ -532,31 +533,53 @@ class Bridge(object):
         return layers
 
     def apply(self, sid, layers):
+        """Write a setup's grade into its instance. Only values that differ are written, so an unchanged instance
+        is not marked changed (and not saved again). self.changed collects the instances that did change."""
         mi = self.mi(sid)
         if not mi:
             return None
+        changed = [False]
+
+        def vec(name, v):
+            try:
+                cur = mel.get_material_instance_vector_parameter_value(mi, name)
+                if all(abs(a - b) < 1e-6 for a, b in zip((cur.r, cur.g, cur.b), v)):
+                    return
+            except Exception:
+                pass
+            mel.set_material_instance_vector_parameter_value(mi, name, unreal.LinearColor(v[0], v[1], v[2], 1.0))
+            changed[0] = True
+
+        def sca(name, v):
+            try:
+                if abs(mel.get_material_instance_scalar_parameter_value(mi, name) - v) < 1e-6:
+                    return
+            except Exception:
+                pass
+            mel.set_material_instance_scalar_parameter_value(mi, name, v)
+            changed[0] = True
         for k, prefix in enumerate(PREFIXES):
             if k >= len(layers):
                 break
             for p in PARAM_NAMES:
                 v = layers[k].get("params", {}).get(p)
                 if v:
-                    mel.set_material_instance_vector_parameter_value(
-                        mi, prefix + p, unreal.LinearColor(v[0], v[1], v[2], 1.0))
+                    vec(prefix + p, v)
             if k:
                 ids = set(int(i) for i in layers[k].get("mask", []))
                 ids = set(i for i in ids if 0 <= i <= MAX_ID)
                 bits, bg = len(ids - {0}), 0 in ids
                 for j, w in enumerate(WORDS):
                     word = sum(1 << ((i - 1) % 24) for i in ids if i and (i - 1) // 24 == j)
-                    mel.set_material_instance_scalar_parameter_value(mi, prefix + w, float(word))
-                mel.set_material_instance_scalar_parameter_value(mi, prefix + "BG", 1.0 if bg else 0.0)
-                mel.set_material_instance_scalar_parameter_value(mi, prefix + "UseParts", 1.0 if (bits or bg) else 0.0)
-                mel.set_material_instance_scalar_parameter_value(
-                    mi, prefix + "UseShape", 1.0 if layers[k].get("shape") else 0.0)
+                    sca(prefix + w, float(word))
+                sca(prefix + "BG", 1.0 if bg else 0.0)
+                sca(prefix + "UseParts", 1.0 if (bits or bg) else 0.0)
+                sca(prefix + "UseShape", 1.0 if layers[k].get("shape") else 0.0)
                 for e in ("Grow", "Soft"):                 # stencil edge: pixels at 1080 lines (Grow < 0 = erode)
-                    mel.set_material_instance_scalar_parameter_value(mi, prefix + e, float(layers[k].get(e.lower(), 0) or 0))
-        mel.update_material_instance(mi)
+                    sca(prefix + e, float(layers[k].get(e.lower(), 0) or 0))
+        if changed[0]:
+            mel.update_material_instance(mi)
+            self.changed.add(mi.get_path_name().split(".")[0])
         return mi
 
     def import_mask(self, sid):
@@ -946,14 +969,34 @@ class Bridge(object):
             self.write_state("Created level " + name)
         elif op == "save":
             t_save = time.time()
+            self.changed = set()
+            tl = lambda what: glog.info("  save: %s (%.1f s)" % (what, time.time() - t_save))
             # Save touches NO levels: grade values live in the grade material instances (assets), which need no
             # level loaded. Showing camera levels here loaded several heavy car levels at once and crashed Unreal.
             self.scan()
             for sid, layers in c.get("grades", {}).items():
                 self.apply(sid, layers)
+            tl("grades written, %d instance(s) changed" % len(self.changed))
             self.rest_state()
-            eal.save_directory(PKG, True, True)                  # the tool's own folder, changed assets only
+            # a setup whose grade level is visible but has no volume: make it now (no level is shown for it)
+            subs = sublevels()
+            for st in self.cfg["setups"]:
+                if st["id"] not in self.ppvs and st["target"] in subs and is_visible(subs[st["target"]]) is True:
+                    self.volume_here(st)
+            tl("volumes checked")
+            # save only what changed, by name. Saving the whole folder made Unreal check every asset in it with
+            # source control first, one by one, which took minutes.
+            # every setup's instance and mask (also those changed live while dragging), only the changed ones saved
+            todo = set(self.changed) | set(self.dirty_masks)
+            for st in self.cfg["setups"]:
+                for n in ("MI_Grade_", "T_Mask_"):
+                    todo.add(PKG + "/" + n + st["id"])
+            assets = [eal.load_asset(p) for p in sorted(todo) if eal.does_asset_exist(p)]
+            if assets:
+                ok = eal.save_loaded_assets(assets, True)      # True: Unreal skips the unchanged ones
+                glog.info("  save: %d asset(s) checked, changed ones saved: %s" % (len(assets), ok))
             self.dirty_masks = set()
+            tl("assets saved")
             problems = []
             subs = sublevels()
             for st in self.cfg["setups"]:                        # every grade volume must be in its own level
