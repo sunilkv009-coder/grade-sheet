@@ -22,6 +22,7 @@ import __main__
 PKG = "/Game/GradeSheet"                 # where the tool keeps its materials, grade instances and masks
 CAP_RES = (1280, 720)
 SETTLE_SEC, SHOT_SEC, ID_SEC = 6.0, 0.5, 1.0
+FINAL_SETTLE_SEC = 2.0             # extra settle right before the high-res render (lighting / exposure catch up)
 # A high-resolution screenshot is rendered on its own, at its own size, so what has settled in the viewport does not
 # carry over: Unreal renders the shot this many frames before saving it (its default is 4, which leaves lighting,
 # reflections and anti-aliasing half-finished: a soft, noisy picture). Raise it if pictures still look unfinished.
@@ -1149,7 +1150,9 @@ class Bridge(object):
         q = []
         for s in todo:
             sid = s["id"]
-            q += [("state", sid), ("wait", SETTLE_SEC), ("shot", sid, ""), ("wait", SHOT_SEC),
+            # settle, then a last 2 s with the camera re-piloted and Unreal redrawing, so lighting and exposure have
+            # caught up with the new levels / paint before the high-res render starts
+            q += [("state", sid), ("wait", SETTLE_SEC), ("repilot", sid), ("wait", FINAL_SETTLE_SEC), ("shot", sid, ""), ("wait", SHOT_SEC),
                   ("id", sid, True), ("wait", ID_SEC), ("shot", sid, "_id"), ("wait", SHOT_SEC), ("id", sid, False)]
         self.cap_queue, self.cap_until = q + [("done",)], 0.0
         self.shot_wait, self.missing = None, []
@@ -1362,6 +1365,9 @@ class Bridge(object):
             glog.info("  %s / %s: levels %s, variants %s" % (s["cam"], s["name"], ", ".join(s["levels"]),
                                                              s.get("variants") or ("by name" if s.get("variant") else "none")))
             self.write_state("Capturing %s / %s" % (s["cam"], s["name"]))
+        elif kind == "repilot":
+            les.pilot_level_actor(cam)
+            redraw()
         elif kind == "id":
             self.enable_grades(False, s["id"] if step[2] else None)
             if not step[2]:
