@@ -1112,39 +1112,50 @@ class Bridge(object):
                     switch_on(vol)
 
     def variant_assets(self):
-        """Level Variant Sets assets kept next to the levels (for example ADDITIONAL_VARIANT_SET_... in the car map's
-        folder), also when no actor in the world uses them. 'OLD_' ones are skipped. Cached per folder set."""
+        """Level Variant Sets assets that belong with the open levels, also when no actor in the world uses them
+        (for example an ADDITIONAL_VARIANT_SET_... next to the car map). Looked for anywhere under the top folder
+        (mount point) of every open level, so it works whatever the project or folders are called. 'OLD_' assets
+        are skipped. Cached until the set of open levels changes."""
         try:
-            folders = set()
-            for l in list(sublevels().values()) + [get_world().get_outermost() if hasattr(get_world(), "get_outermost") else None]:
+            roots = set()
+            pkgs = []
+            for l in list(sublevels().values()):
                 try:
-                    pkg = l.get_outermost().get_name() if l is not None else ""
-                    if pkg:
-                        folders.add(pkg.rsplit("/", 1)[0])
+                    pkgs.append(l.get_outermost().get_name())
                 except Exception:
                     pass
-            key = tuple(sorted(folders))
+            try:
+                pkgs.append(get_world().get_outermost().get_name())
+            except Exception:
+                pass
+            for pkg in pkgs:
+                parts = [x for x in str(pkg).split("/") if x]
+                if parts:
+                    roots.add("/" + parts[0])
+            key = tuple(sorted(roots))
             if getattr(self, "_va_key", None) == key:
                 return self._va
             ar = unreal.AssetRegistryHelpers.get_asset_registry()
-            out = []
-            for f in key:
-                for ad in ar.get_assets_by_path(f, False):
+            out, names = [], []
+            for root in key:
+                for ad in ar.get_assets_by_path(root, True):
                     try:
                         cls = str(ad.asset_class_path.asset_name) if hasattr(ad, "asset_class_path") else str(ad.asset_class)
                     except Exception:
                         cls = ""
                     name = str(ad.asset_name)
-                    if cls == "LevelVariantSets" and not name.upper().startswith("OLD_"):
-                        lvs = eal.load_asset(str(ad.package_name))
-                        if lvs:
-                            out.append(lvs)
+                    if cls != "LevelVariantSets" or name.upper().startswith("OLD_"):
+                        continue
+                    lvs = eal.load_asset(str(ad.package_name))
+                    if lvs:
+                        out.append(lvs)
+                        names.append(str(ad.package_name))
             self._va_key, self._va = key, out
-            if out:
-                glog.info("variant tables also read from: " + ", ".join(o.get_name() for o in out))
+            glog.info("variant tables: looked under %s; Level Variant Sets found: %s" % (", ".join(key), ", ".join(names) or "none"))
             return out
         except Exception:
-            glog.warn("could not look for Level Variant Sets assets next to the levels")
+            fail("could not look for Level Variant Sets assets")
+            self._va_key, self._va = None, []
             return []
 
     def variant_sets(self):
@@ -1158,13 +1169,18 @@ class Bridge(object):
                     sources.append(lvs)
         sources += [x for x in self.variant_assets() if x not in sources]
         for lvs in sources:
-            for i in range(lvs.get_num_variant_sets()):
-                vs = lvs.get_variant_set(i)
-                name = str(vs.get_display_text())
-                if name in seen:
-                    continue
-                seen.add(name)
-                out.append((name, [vs.get_variant(j) for j in range(vs.get_num_variants())]))
+            try:
+                for i in range(lvs.get_num_variant_sets()):
+                    vs = lvs.get_variant_set(i)
+                    name = str(vs.get_display_text())
+                    if name in seen:
+                        continue
+                    seen.add(name)
+                    out.append((name, [vs.get_variant(j) for j in range(vs.get_num_variants())]))
+            except Exception:                                    # one unreadable table set never hides the others
+                if not getattr(self, "_vs_warned", False):
+                    self._vs_warned = True
+                    fail("could not read variant tables from %s" % lvs.get_name())
         return out
 
     def variant_tables(self):
