@@ -644,7 +644,10 @@ function closeShape() {
   commitShapes(su); syncPanel(); toast("Shape added to " + LAYERS[S.layer]);
 }
 function deleteShape(i) {
-  const su = cur(); su.shapes.splice(i, 1); S.shape = -1; commitShapes(su); syncPanel();
+  const su = cur(), k = su.shapes[i] && su.shapes[i].layer; su.shapes.splice(i, 1); S.shape = -1;
+  // the last shape of a layer with no parts gone: that layer's grade goes too (it belonged to the shape)
+  if (k && !hasShape(su, k) && !su.layers[k].mask.length) su.layers[k] = defLayer();
+  commitShapes(su); syncPanel();
 }
 let rafPending = false;
 function liveShapes(su) {           // while dragging: redraw at most once per frame
@@ -1156,6 +1159,8 @@ $("drawbtn").onclick = need(() => {
     if (!free) { toast("Layers A, B and C all have a mask. Use Add to this layer, or clear a layer first"); return; }
     S.layer = free; toast("The new shape gets its own grade on " + LAYERS[free]);
   }
+  // a layer with no mask yet starts the new shape with a clean grade, never one left from an earlier shape
+  if (S.layer && !layerUsed(su, S.layer)) su.layers[S.layer] = defLayer();
   S.tool = "draw"; S.shape = -1; syncPanel(); refresh(); });
 $("drawadd").onclick = need(() => { if (S.tool === "draw") cancelDraw(); else { S.tool = "draw"; S.shape = -1; } syncPanel(); refresh(); });
 $("show").onclick = need(() => { S.show = !S.show; syncPanel(); refresh(); });
