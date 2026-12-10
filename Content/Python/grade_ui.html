@@ -86,7 +86,7 @@
   .wipe .wl { right:18px; } .wipe .wr { left:18px; }
   .badge { position:absolute; top:8px; left:8px; background:var(--ref); color:#04130c; font-weight:700; font-size:10px;
            padding:2px 7px; border-radius:99px; display:none; }
-  .tile.ref .badge { display:block; }
+  .tile.ref .badge { display:none; }
   .meta { display:flex; align-items:center; gap:6px; padding:8px 12px; font-size:12px; flex-wrap:wrap; }
   .meta b { font-weight:600; margin-right:2px; }
   .chip { background:var(--panel2); border:1px solid var(--line); border-radius:99px; padding:1px 8px; color:var(--mute); font-size:11px; }
@@ -221,10 +221,7 @@
       <div class="dd"><button id="albtn" title="Levels that are visible with this camera. Tick more here if one was missed."><span></span>&#9662;</button><div id="almenu" class="wmenu"></div></div></div>
     <div class="sec">
       <div class="btns">
-        <button id="setref">Set as reference</button><button id="match">Match to reference</button>
-      </div>
-      <div class="btns three" style="margin-top:6px">
-        <button id="copy">Copy</button><button id="paste">Paste</button><button id="reset">Reset layer</button>
+        <button id="recapone" title="Capture only the selected camera again (its levels, variants, settle and high-res render)">Recapture this camera</button>
       </div>
       <div class="btns" style="margin-top:6px">
         <button id="live">View in Unreal</button><button id="eject">Stop viewing</button>
@@ -1131,22 +1128,6 @@ function changed(msg) { syncPanel(); refresh(); pushSoon(); toast(msg); }
 
 // ---------------------------------------------------------------- actions
 const need = fn => () => { if (cur()) fn(); };
-$("setref").onclick = need(() => { S.ref = S.sel; refresh(); toast(cur().cam + " is the reference"); });
-$("match").onclick = need(() => {
-  const su = cur(), refSu = suOf(S.cams[S.ref]);
-  if (S.sel === S.ref) return toast("Select a camera other than the reference");
-  const target = patchGraded(refSu); if (!target || !su.px) return;
-  const L = su.layers[S.layer], [px, py] = su.patch;
-  if (S.layer && layerMask(su, S.layer, idAt(su, px, py), shapeAt(su, px, py)) < 0.05) return toast("The sample patch is outside this layer's mask");
-  for (let n = 0; n < 24; n++) { const now = patchGraded(su);
-    for (let c = 0; c < 3; c++) if (now[c] > 1e-4 && target[c] > 1e-4)
-      L.params.Multiply[c] = Math.min(8, Math.max(0, L.params.Multiply[c] * Math.pow(target[c] / now[c], Math.max(L.params.Gamma[c], 1e-3)))); }
-  changed(su.cam + " matched to " + refSu.cam);
-});
-$("copy").onclick = need(() => { S.clip = clone(cur().layers); toast("Copied grades from " + cur().name); });
-$("paste").onclick = need(() => { if (S.clip) { cur().layers = clone(S.clip); changed("Pasted onto " + cur().name); } });
-$("reset").onclick = need(() => { const o = cur().layers[S.layer]; cur().layers[S.layer] = Object.assign(defLayer(), { mask:o.mask, grow:o.grow || 0, soft:o.soft || 0 });
-  changed(LAYERS[S.layer] + " reset"); });
 $("live").onclick = need(() => { post({ op:"pilot", id:cur().id }); toast("Viewing " + cur().cam + " / " + cur().name + " in Unreal"); });
 $("eject").onclick = () => post({ op:"eject" });
 // reference image: one per camera of the open setup, kept in Saved/GradeCaptures so it is there next time
@@ -1188,6 +1169,7 @@ $("albtn").onclick = e => { e.stopPropagation(); $("almenu").classList.toggle("o
 document.addEventListener("click", e => { if (!e.target.closest(".dd")) { $("lvmenu").classList.remove("open"); $("almenu").classList.remove("open");
   if (W && W.menuOpen && $("wiz").classList.contains("open")) { W.menuOpen = false; renderWizard(); } } });
 $("undo").onclick = () => undoStep(); $("redo").onclick = () => redoStep();
+$("recapone").onclick = need(() => { post({ op:"capture", ids:[cur().id] }); toast("Recapturing " + cur().cam); });
 $("recap").onclick = () => { post({ op:"capture", ids:S.cams.map(c => suOf(c).id) }); toast("Capture requested"); };
 $("save").onclick = () => { post({ op:"save", grades:Object.fromEntries(S.setups.map(su => [su.id, payload(su)])) });
   $("status").textContent = "Saving… (Unreal comes to the front for a moment if it is slow to start)"; S.toastUntil = Date.now() + 60000; };
@@ -1426,7 +1408,8 @@ function renderWizard() {
       const vbox = el("div", "camvars"), q = (W.vq || "").trim().toLowerCase();
       // search: tables whose name or any variant matches; picked tables always stay listed
       const srch = el("input"); srch.type = "search"; srch.placeholder = "Search tables or variants"; srch.value = W.vq || "";
-      srch.oninput = () => { W.vq = srch.value; W.vqFocus = true; renderWizard(); };
+      // re-draw the list a moment after typing stops, so fast typing never loses letters
+      srch.oninput = () => { W.vq = srch.value; clearTimeout(W.vqT); W.vqT = setTimeout(() => { W.vqFocus = document.activeElement === srch; renderWizard(); }, 250); };
       vbox.appendChild(srch);
       const shown = free.filter(vs => f.camVariants[vs.name] || !q || vs.name.toLowerCase().includes(q) || vs.variants.some(v => v.toLowerCase().includes(q)));
       if (!shown.length) vbox.appendChild(el("div", "hint", "Nothing matches \"" + W.vq + "\"."));
