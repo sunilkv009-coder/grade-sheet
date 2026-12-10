@@ -1285,7 +1285,7 @@ function renderColorPpvs(body) {
     $("wtitle").textContent = "Create PPVs for colours: levels"; $("wnext").textContent = "Next";
     $("wsub").textContent = "Tick every level that should get a set of colour PPVs (for example each camera level).";
     const bar = el("div", "bar"), f = el("input"), all = el("button", "", "Tick all shown"), none = el("button", "", "Clear");
-    f.type = "text"; f.placeholder = "Filter, for example JE_CJ"; f.value = W.filter;
+    f.type = "text"; f.placeholder = "Filter by name"; f.value = W.filter;
     const shown = () => S.levels.filter(l => l.name.toLowerCase().includes(W.filter.trim().toLowerCase()));
     f.oninput = () => { W.filter = f.value; const pos = f.selectionStart; renderWizard(); const n = $("wbody").querySelector("input[type=text]"); n.focus(); n.setSelectionRange(pos, pos); };
     all.onclick = () => { shown().forEach(l => W.lv.add(l.name)); renderWizard(); };
@@ -1425,7 +1425,7 @@ function renderWizard() {
     if (free.length) {
       const vbox = el("div", "camvars"), q = (W.vq || "").trim().toLowerCase();
       // search: tables whose name or any variant matches; picked tables always stay listed
-      const srch = el("input"); srch.type = "search"; srch.placeholder = "Search tables or variants (e.g. Jelly, JE_CJ001)"; srch.value = W.vq || "";
+      const srch = el("input"); srch.type = "search"; srch.placeholder = "Search tables or variants"; srch.value = W.vq || "";
       srch.oninput = () => { W.vq = srch.value; W.vqFocus = true; renderWizard(); };
       vbox.appendChild(srch);
       const shown = free.filter(vs => f.camVariants[vs.name] || !q || vs.name.toLowerCase().includes(q) || vs.variants.some(v => v.toLowerCase().includes(q)));
