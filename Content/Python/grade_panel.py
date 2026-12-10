@@ -1111,17 +1111,60 @@ class Bridge(object):
                 if not vol.get_editor_property("enabled") or not vol.get_editor_property("unbound"):
                     switch_on(vol)
 
+    def variant_assets(self):
+        """Level Variant Sets assets kept next to the levels (for example ADDITIONAL_VARIANT_SET_... in the car map's
+        folder), also when no actor in the world uses them. 'OLD_' ones are skipped. Cached per folder set."""
+        try:
+            folders = set()
+            for l in list(sublevels().values()) + [get_world().get_outermost() if hasattr(get_world(), "get_outermost") else None]:
+                try:
+                    pkg = l.get_outermost().get_name() if l is not None else ""
+                    if pkg:
+                        folders.add(pkg.rsplit("/", 1)[0])
+                except Exception:
+                    pass
+            key = tuple(sorted(folders))
+            if getattr(self, "_va_key", None) == key:
+                return self._va
+            ar = unreal.AssetRegistryHelpers.get_asset_registry()
+            out = []
+            for f in key:
+                for ad in ar.get_assets_by_path(f, False):
+                    try:
+                        cls = str(ad.asset_class_path.asset_name) if hasattr(ad, "asset_class_path") else str(ad.asset_class)
+                    except Exception:
+                        cls = ""
+                    name = str(ad.asset_name)
+                    if cls == "LevelVariantSets" and not name.upper().startswith("OLD_"):
+                        lvs = eal.load_asset(str(ad.package_name))
+                        if lvs:
+                            out.append(lvs)
+            self._va_key, self._va = key, out
+            if out:
+                glog.info("variant tables also read from: " + ", ".join(o.get_name() for o in out))
+            return out
+        except Exception:
+            glog.warn("could not look for Level Variant Sets assets next to the levels")
+            return []
+
     def variant_sets(self):
-        """Every Variant Manager table in the world: [(table name, [variants])]."""
-        out = []
+        """Every Variant Manager table: from actors in the world, then from Level Variant Sets assets in the levels'
+        folders. [(table name, [variants])], each table name once."""
+        out, seen, sources = [], set(), []
         for a in eas.get_all_level_actors():
             if isinstance(a, unreal.LevelVariantSetsActor):
                 lvs = a.get_level_variant_sets(True)
-                if not lvs:
+                if lvs:
+                    sources.append(lvs)
+        sources += [x for x in self.variant_assets() if x not in sources]
+        for lvs in sources:
+            for i in range(lvs.get_num_variant_sets()):
+                vs = lvs.get_variant_set(i)
+                name = str(vs.get_display_text())
+                if name in seen:
                     continue
-                for i in range(lvs.get_num_variant_sets()):
-                    vs = lvs.get_variant_set(i)
-                    out.append((str(vs.get_display_text()), [vs.get_variant(j) for j in range(vs.get_num_variants())]))
+                seen.add(name)
+                out.append((name, [vs.get_variant(j) for j in range(vs.get_num_variants())]))
         return out
 
     def variant_tables(self):

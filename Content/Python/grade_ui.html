@@ -164,7 +164,8 @@
   #wprev { width:380px; padding:6px 22px 14px 0; }
   #wimg { width:100%; aspect-ratio:16/9; background:#000; border-radius:8px; border:1px solid var(--line); object-fit:cover; display:block; }
   .two { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; }
-  .camvars { display:flex; flex-direction:column; gap:6px; }
+  .camvars { display:flex; flex-direction:column; gap:6px; max-height:260px; overflow:auto; }
+  .camvars input[type=search] { position:sticky; top:0; z-index:1; }
   .frm { display:grid; grid-template-columns:120px 1fr; gap:8px 10px; align-items:center; margin-top:10px; }
   .frm input[type=text], .frm select { width:100%; }
   .su { display:flex; align-items:center; gap:8px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; margin-top:6px; }
@@ -1422,12 +1423,21 @@ function renderWizard() {
     // camera variants (for example the lighting set): switched on with this camera for previews and captures
     const tied = new Set(Object.keys(W.variants || {})), free = S.variantSets.filter(vs => !tied.has(vs.name));
     if (free.length) {
-      const vbox = el("div", "camvars");
-      for (const vs of free) { const vsel = el("select"), none = el("option", "", vs.name + ": as it is"); none.value = ""; vsel.appendChild(none);
-        for (const v of vs.variants) { const o = el("option", "", vs.name + ": " + v); o.value = v; o.selected = f.camVariants[vs.name] === v; vsel.appendChild(o); }
+      const vbox = el("div", "camvars"), q = (W.vq || "").trim().toLowerCase();
+      // search: tables whose name or any variant matches; picked tables always stay listed
+      const srch = el("input"); srch.type = "search"; srch.placeholder = "Search tables or variants (e.g. Jelly, JE_CJ001)"; srch.value = W.vq || "";
+      srch.oninput = () => { W.vq = srch.value; W.vqFocus = true; renderWizard(); };
+      vbox.appendChild(srch);
+      const shown = free.filter(vs => f.camVariants[vs.name] || !q || vs.name.toLowerCase().includes(q) || vs.variants.some(v => v.toLowerCase().includes(q)));
+      if (!shown.length) vbox.appendChild(el("div", "hint", "Nothing matches \"" + W.vq + "\"."));
+      else if (!q && shown.length > 6) vbox.appendChild(el("div", "hint", shown.length + " tables: type above to find one."));
+      for (const vs of (q || shown.length <= 6 ? shown : shown.filter(v => f.camVariants[v.name]))) { const vsel = el("select"), none = el("option", "", vs.name + ": as it is"); none.value = ""; vsel.appendChild(none);
+        const vlist = q && !vs.name.toLowerCase().includes(q) && !f.camVariants[vs.name] ? vs.variants.filter(v => v.toLowerCase().includes(q)) : vs.variants;
+        for (const v of vlist) { const o = el("option", "", vs.name + ": " + v); o.value = v; o.selected = f.camVariants[vs.name] === v; vsel.appendChild(o); }
         vsel.onchange = () => { if (vsel.value) f.camVariants[vs.name] = vsel.value; else delete f.camVariants[vs.name]; W.pkey = null; renderWizard(); };
         vbox.appendChild(vsel); }
       frm.append(el("span", "", "Variants"), vbox);
+      if (W.vqFocus) { W.vqFocus = false; setTimeout(() => { srch.focus(); srch.setSelectionRange(srch.value.length, srch.value.length); }, 0); }
     }
     if (n > 1) { const all = el("button", "", "Use this combination for all " + n + " cameras and finish"); all.onclick = allCameras;
       all.title = "Each camera gets the same levels, with its own camera level swapped in"; frm.append(el("span"), all); }
