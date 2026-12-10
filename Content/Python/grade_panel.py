@@ -858,13 +858,18 @@ class Bridge(object):
             sid = safe(cam) + "__" + safe(s.get("name", "Grade"))
             old = self.setup(sid) or {}
             levels = [l for l in s.get("levels", []) if l in info]
+            camv = {str(k): str(v) for k, v in (s.get("cam_variants") or {}).items() if v}
             if (not old or old.get("levels") != levels or old.get("variants", {}) != dict(s.get("variants") or {})
+                    or old.get("cam_variants", {}) != camv
                     or not os.path.exists(os.path.join(CAP_DIR, sid + ".png"))):
                 self.changed.add(sid)                             # new or different levels: needs a fresh capture
             new.append({"id": sid, "name": s.get("name", "Grade"), "cam": cam, "target": target,
                         "levels": levels, "order": 0,
                         "variants": dict(s.get("variants") or {}),          # variant table -> variant
                         "variant": bool(s.get("variant") or s.get("variants")),
+                        # camera-only variants (for example the lighting set for this camera): switched on with the
+                        # camera, but the grade is not tied to them (no effect on the volume's name / tagging)
+                        "cam_variants": camv,
                         "override": bool(s.get("override")), "shapes": old.get("shapes", [])})
         for cam in cams:                                    # stacking position of each setup
             mine = [s for s in new if s["cam"] == cam]
@@ -1045,6 +1050,8 @@ class Bridge(object):
             if self.cap_queue:
                 return
             show_levels(c.get("levels"))                         # None = every level
+            if c.get("variants") is not None:                    # camera variants picked in the wizard (lighting...)
+                self.switch_variant({"cam_variants": c.get("variants") or {}})
             cam = self.cams.get(c.get("cam"))
             if cam:
                 les.pilot_level_actor(cam)
@@ -1126,10 +1133,11 @@ class Bridge(object):
     def switch_variant(self, s=None):
         """Per variant table: the variant the setup is tied to; otherwise the one that was on when the panel opened."""
         try:
-            chosen = (s or {}).get("variants") or {}
+            chosen = dict((s or {}).get("cam_variants") or {})
+            chosen.update((s or {}).get("variants") or {})       # the grade's own variant wins over a camera one
             for table, vs in self.variant_sets():
                 want = chosen.get(table)
-                if want is None and s is not None and s.get("variant") and not chosen:
+                if want is None and s is not None and s.get("variant") and not (s.get("variants") or {}):
                     want = s["name"]                             # older setups: variant named like the setup
                 names = [str(v.get_display_text()).strip().lower() for v in vs]
                 if want is None or want.strip().lower() not in names:

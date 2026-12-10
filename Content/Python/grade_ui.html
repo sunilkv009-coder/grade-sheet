@@ -164,6 +164,7 @@
   #wprev { width:380px; padding:6px 22px 14px 0; }
   #wimg { width:100%; aspect-ratio:16/9; background:#000; border-radius:8px; border:1px solid var(--line); object-fit:cover; display:block; }
   .two { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; }
+  .camvars { display:flex; flex-direction:column; gap:6px; }
   .frm { display:grid; grid-template-columns:120px 1fr; gap:8px 10px; align-items:center; margin-top:10px; }
   .frm input[type=text], .frm select { width:100%; }
   .su { display:flex; align-items:center; gap:8px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; margin-top:6px; }
@@ -1201,7 +1202,7 @@ let W = null;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const lvlOf = cam => (S.allCams.find(c => c.name === cam) || {}).level;
 const setupNames = () => [...new Set(S.setups.map(s => s.name))];
-const plain = s => ({ cam:s.cam, name:s.name, levels:[...s.levels], target:s.target, override:!!s.override, variant:!!s.variant, variants:{ ...(s.variants || {}) } });
+const plain = s => ({ cam:s.cam, name:s.name, levels:[...s.levels], target:s.target, override:!!s.override, variant:!!s.variant, variants:{ ...(s.variants || {}) }, cam_variants:{ ...(s.cam_variants || {}) } });
 // base or read-only (not checked out) level: grades stay out of it unless the user ticks "allow" on the page.
 // (No browser pop-ups: they freeze the page, and the link to Unreal drops while one is open.)
 function protectedWhy(level) {
@@ -1229,15 +1230,16 @@ function initForm(cam) {
   // (with that camera's own level swapped for this one's); otherwise nothing is ticked
   const own = lvlOf(cam), have = new Set(S.levels.map(l => l.name)), e = W.entries[cam];
   const levels = e ? [...e.levels] : W.last ? [...new Set(W.last.levels.map(l => l === W.last.own ? own : l))].filter(l => have.has(l)) : [];
-  W.form = { cam, levels, target:e ? e.target : levels.includes(own) ? own : (levels[0] || ""), override:!!(e && e.override) || !!(W.last && W.last.override) };
+  W.form = { cam, levels, target:e ? e.target : levels.includes(own) ? own : (levels[0] || ""), override:!!(e && e.override) || !!(W.last && W.last.override),
+             camVariants:{ ...((e && e.cam_variants) || (W.last && W.last.camVariants) || {}) } };
 }
 function saveForm() {                         // the page of one camera -> W.entries
   const f = W.form;
   if (!f.levels.length || !f.levels.includes(f.target)) { W.msg = "Tick the active levels and choose the level the grade lives in."; return false; }
   const why = protectedWhy(f.target);
   if (why && !f.override) { W.msg = f.target + " " + why + ". Choose another level for the grade, or tick the box to allow it."; return false; }
-  W.entries[f.cam] = { levels:[...f.levels], target:f.target, override:!!why };
-  W.last = { levels:[...f.levels], own:lvlOf(f.cam), override:!!f.override }; W.msg = "";
+  W.entries[f.cam] = { levels:[...f.levels], target:f.target, override:!!why, cam_variants:{ ...f.camVariants } };
+  W.last = { levels:[...f.levels], own:lvlOf(f.cam), override:!!f.override, camVariants:{ ...f.camVariants } }; W.msg = "";
   return true;
 }
 function finishWizard() {
@@ -1253,7 +1255,12 @@ function allCameras() {                       // same combination for every came
   const blocked = W.cams.filter(cam => cam !== f.cam && lvlOf(cam) && protectedWhy(lvlOf(cam)) && !f.override).map(lvlOf);
   if (blocked.length) { W.msg = "These camera levels are base or read-only (not checked out): " + blocked.join(", ") + ". Tick the box to allow them."; return renderWizard(); }
   for (const cam of W.cams) { const o = lvlOf(cam); if (!o || cam === f.cam) continue;
-    W.entries[cam] = { levels:[...new Set(f.levels.map(l => l === own ? o : l))], target:o, override:!!protectedWhy(o) }; }
+    // a camera variant named like this camera's level (lighting JE_CJ001 with level JE_CJ001) becomes the other
+    // camera's one (JE_CJ002) when the table has it; other picks are copied as they are
+    const cv = {};
+    for (const [t, v] of Object.entries(f.camVariants || {})) { const tab = S.variantSets.find(x => x.name === t);
+      cv[t] = v === own && tab && tab.variants.includes(o) ? o : v; }
+    W.entries[cam] = { levels:[...new Set(f.levels.map(l => l === own ? o : l))], target:o, override:!!protectedWhy(o), cam_variants:cv }; }
   finishWizard();
 }
 // ---------------------------------------------------------------- colour tools: create PPVs for colours
@@ -1412,6 +1419,16 @@ function renderWizard() {
       frm.append(el("span", "", "Protected"), ok);
       if (why) { const h = el("div", "hint", "Grades are normally kept out of base and not-checked-out levels. With this ticked, the grade volume is placed in "
         + f.target + "; check the level out before you save it."); h.style.color = "var(--warn)"; body.appendChild(h); } }
+    // camera variants (for example the lighting set): switched on with this camera for previews and captures
+    const tied = new Set(Object.keys(W.variants || {})), free = S.variantSets.filter(vs => !tied.has(vs.name));
+    if (free.length) {
+      const vbox = el("div", "camvars");
+      for (const vs of free) { const vsel = el("select"), none = el("option", "", vs.name + ": as it is"); none.value = ""; vsel.appendChild(none);
+        for (const v of vs.variants) { const o = el("option", "", vs.name + ": " + v); o.value = v; o.selected = f.camVariants[vs.name] === v; vsel.appendChild(o); }
+        vsel.onchange = () => { if (vsel.value) f.camVariants[vs.name] = vsel.value; else delete f.camVariants[vs.name]; W.pkey = null; renderWizard(); };
+        vbox.appendChild(vsel); }
+      frm.append(el("span", "", "Variants"), vbox);
+    }
     if (n > 1) { const all = el("button", "", "Use this combination for all " + n + " cameras and finish"); all.onclick = allCameras;
       all.title = "Each camera gets the same levels, with its own camera level swapped in"; frm.append(el("span"), all); }
   }
@@ -1424,11 +1441,12 @@ function wizPreview(hoverCam) {
   if (!W || !$("wiz").classList.contains("open") || (W.mode !== "cams" && W.mode !== "cam")) return;
   const cam = W.mode === "cams" ? (hoverCam || W.pcam || W.cams[W.cams.length - 1] || (S.allCams[0] || {}).name) : W.form.cam;
   const levels = W.mode === "cams" ? null : W.form.levels;
-  const key = JSON.stringify([cam, levels]); if (!cam || key === W.pkey) return;
+  const variants = W.mode === "cams" ? null : W.form.camVariants;
+  const key = JSON.stringify([cam, levels, variants]); if (!cam || key === W.pkey) return;
   W.pkey = key; W.pcam = cam; W.pwait = true;
   W.ptext = cam + (levels ? (levels.length ? " with " + levels.join(", ") : " with no levels ticked") : " with EVERY level (levels are chosen on the next page)");
   $("wcap").textContent = "Updating: " + W.ptext + "..."; $("wimg").style.opacity = .3;       // dim the old picture until the new one arrives
-  clearTimeout(prevTimer); prevTimer = setTimeout(() => post({ op:"preview", cam, levels, key }), 150);
+  clearTimeout(prevTimer); prevTimer = setTimeout(() => post({ op:"preview", cam, levels, variants, key }), 150);
 }
 setInterval(async () => {
   if (!W || !$("wiz").classList.contains("open") || !W.pwait) return;
@@ -1509,7 +1527,7 @@ async function pollOnce() {
   S.parts = st.parts || []; S.levels = st.levels || []; S.allCams = st.all_cameras || []; S.maxCams = st.max_cams || 8;
   S.variantSets = st.variant_sets || []; S.captureId = st.capture_id || 0;
   S.setups = (st.setups || []).map(s => ({ id:s.id, name:s.name, cam:s.cam, levels:s.levels || [], target:s.target, order:s.order || 0,
-                                           override:!!s.override, variant:!!s.variant, variants:s.variants || {}, layers:normLayers(s.layers), shapes:(s.shapes || []).filter(x => x.closed), w:1280, h:720 }));
+                                           override:!!s.override, variant:!!s.variant, variants:s.variants || {}, cam_variants:s.cam_variants || {}, layers:normLayers(s.layers), shapes:(s.shapes || []).filter(x => x.closed), w:1280, h:720 }));
   const want = sessionStorage.getItem("gradeOpen");
   S.open = setupNames().includes(want) ? want : null;               // the setup being worked on; none = show the list
   S.cams = S.open ? (st.cameras || []).map(n => { const mine = S.setups.filter(s => s.cam === n).sort((a, b) => a.order - b.order);
